@@ -14,8 +14,23 @@ function normalizeSupabaseUrl(raw: string | undefined): string {
   return trimmed;
 }
 
-const rawUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const rawAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+interface RuntimePublicEnv {
+  VITE_SUPABASE_URL?: string;
+  VITE_SUPABASE_ANON_KEY?: string;
+}
+
+const runtimeEnv = (typeof window !== 'undefined'
+  ? (window as unknown as { __PUBLIC_ENV__?: RuntimePublicEnv }).__PUBLIC_ENV__
+  : undefined);
+
+const rawUrl =
+  (runtimeEnv?.VITE_SUPABASE_URL || undefined) ??
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ??
+  (import.meta.env.NEXT_PUBLIC_SUPABASE_URL as string | undefined);
+const rawAnonKey =
+  (runtimeEnv?.VITE_SUPABASE_ANON_KEY || undefined) ??
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ??
+  (import.meta.env.NEXT_PUBLIC_SUPABASE_ANON_KEY as string | undefined);
 
 export const supabaseUrl = normalizeSupabaseUrl(rawUrl);
 const supabaseAnonKey = (rawAnonKey ?? '').trim();

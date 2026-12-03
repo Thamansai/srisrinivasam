@@ -10,8 +10,15 @@ function normalizeUrl(raw: string | undefined): string {
 }
 
 export function getServerSupabaseConfig(): { url: string; anonKey: string } {
-  const url = normalizeUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const url = normalizeUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
+  );
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
   if (!url || !anonKey || anonKey === 'YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY') {
     throw new Error('Supabase server environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are not configured.');
   }
