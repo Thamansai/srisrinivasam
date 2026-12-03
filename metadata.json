@@ -1,0 +1,8 @@
+{
+  "name": "AquaLedger — Beverage Distribution Management",
+  "description": "Operational godown inventory, purchases, sales, promotional schemes, expenses, and AI Excel import management for beverage distributors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
