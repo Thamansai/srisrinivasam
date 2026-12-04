@@ -400,6 +400,10 @@ export function ProductsPage({
                 <option value="Juice">Juice</option>
                 <option value="Soda & Mixers">Soda & Mixers</option>
                 <option value="Energy Drinks">Energy Drinks</option>
+                <option value="Thin">Thin</option>
+                <option value="Tin">Tin</option>
+                <option value="RGB">RGB</option>
+                <option value="Glass">Glass</option>
               </select>
             </div>
           </div>
