@@ -8,6 +8,9 @@ export type CompanyFreeCostPolicy = 'ZERO_COST' | 'ALLOCATED';
 
 export type PurchaseStatus = 'DRAFT' | 'RECEIVED' | 'CANCELLED';
 export type SaleStatus = 'COMPLETED' | 'REPORTING_ONLY' | 'CANCELLED';
+export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID';
+export type PaymentMethod = 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+export type RefundMethod = 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT' | 'NONE';
 export type SchemeDirection = 'COMPANY_TO_DISTRIBUTOR' | 'DISTRIBUTOR_TO_CUSTOMER';
 export type SchemeStatus = 'ACTIVE' | 'PAUSED' | 'EXPIRED';
 export type ReturnCondition = 'RESALABLE' | 'DAMAGED';
@@ -134,6 +137,8 @@ export interface SaleItem {
   discount_paise: number;
   line_revenue_paise: number;
   cost_snapshot_paise: number;
+  returned_bottles?: number;
+  returned_amount_paise?: number;
   scheme_id: string | null;
 }
 
@@ -149,6 +154,11 @@ export interface Sale {
   delivery_amount_paise: number;
   total_revenue_paise: number;
   cogs_paise: number;
+  payment_status?: PaymentStatus;
+  payment_method?: PaymentMethod;
+  paid_cash_paise?: number;
+  paid_upi_paise?: number;
+  returned_amount_paise?: number;
   notes: string;
   import_batch_id: string | null;
   created_at: string;
@@ -197,6 +207,8 @@ export interface SalesReturn {
   id: string;
   return_no: string;
   sale_id: string | null;
+  sale_item_id?: string | null;
+  invoice_no?: string | null;
   customer_id: string | null;
   customer_name?: string;
   product_id: string;
@@ -206,6 +218,7 @@ export interface SalesReturn {
   normalized_bottles: number;
   condition: ReturnCondition;
   refund_paise: number;
+  refund_method?: RefundMethod;
   return_date: string;
   reason: string;
   created_at: string;

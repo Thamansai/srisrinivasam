@@ -25,7 +25,7 @@ export function ProductsPage({
   const [barcode, setBarcode] = useState('');
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
-  const [category, setCategory] = useState('Cool Drinks');
+  const [category, setCategory] = useState('RGB');
   const [bottlesPerCase, setBottlesPerCase] = useState('24');
   const [purchasePrice, setPurchasePrice] = useState('');
   const [sellingPrice, setSellingPrice] = useState('');
@@ -77,7 +77,7 @@ export function ProductsPage({
     setBarcode('');
     setName('');
     setBrand('');
-    setCategory('Cool Drinks');
+    setCategory('RGB');
     setBottlesPerCase('24');
     setPurchasePrice('');
     setSellingPrice('');
@@ -92,7 +92,7 @@ export function ProductsPage({
     setBarcode(p.barcode);
     setName(p.name);
     setBrand(p.brand);
-    setCategory(p.category);
+    setCategory(['RGB', 'Tin', 'Glass'].includes(p.category) ? p.category : 'RGB');
     setBottlesPerCase(String(p.bottles_per_case));
     setPurchasePrice(paiseToRupeesInput(p.purchase_price_paise));
     setSellingPrice(paiseToRupeesInput(p.selling_price_paise));
@@ -236,6 +236,7 @@ export function ProductsPage({
               <thead>
                 <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8]/70 text-xs font-semibold text-[#667085]">
                   <th className="px-4 py-3">Product & SKU</th>
+                  <th className="px-4 py-3">Brand</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Pack Size</th>
                   <th className="px-4 py-3 text-right">Purchase / Case</th>
@@ -255,9 +256,10 @@ export function ProductsPage({
                       <td className="px-4 py-3">
                         <div className="font-medium text-[#172033]">{p.name}</div>
                         <div className="text-xs text-[#667085]">
-                          {p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.barcode ? ` · ${p.barcode}` : ''}
+                          {p.sku}{p.barcode ? ` · ${p.barcode}` : ''}
                         </div>
                       </td>
+                      <td className="px-4 py-3 text-[#3D4A63]">{p.brand || '—'}</td>
                       <td className="px-4 py-3 text-[#3D4A63]">{p.category}</td>
                       <td className="px-4 py-3 text-right font-mono text-xs text-[#3D4A63] tabular-nums whitespace-nowrap">
                         {p.bottles_per_case} Btl/Case
@@ -395,14 +397,8 @@ export function ProductsPage({
                 onChange={(e) => setCategory(e.target.value)}
                 className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
               >
-                <option value="Cool Drinks">Cool Drinks</option>
-                <option value="Water">Water</option>
-                <option value="Juice">Juice</option>
-                <option value="Soda & Mixers">Soda & Mixers</option>
-                <option value="Energy Drinks">Energy Drinks</option>
-                <option value="Thin">Thin</option>
-                <option value="Tin">Tin</option>
                 <option value="RGB">RGB</option>
+                <option value="Tin">Tin</option>
                 <option value="Glass">Glass</option>
               </select>
             </div>

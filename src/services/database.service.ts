@@ -68,7 +68,7 @@ export const databaseService = {
       sb.from('inventory_balances').select('*'),
       sb
         .from('sale_items')
-        .select('product_id, paid_bottles, free_bottles, line_revenue_paise, sales!inner(status, sale_date)')
+        .select('product_id, paid_bottles, free_bottles, line_revenue_paise, returned_bottles, returned_amount_paise, sales!inner(status, sale_date)')
         .in('sales.status', ['COMPLETED', 'REPORTING_ONLY'])
         .gte('sales.sale_date', from)
         .lte('sales.sale_date', to),
@@ -196,6 +196,8 @@ export const databaseService = {
       paid_bottles: number;
       free_bottles: number;
       line_revenue_paise: number;
+      returned_bottles?: number;
+      returned_amount_paise?: number;
     }>) {
       const prod = prodMap.get(si.product_id);
       if (!prod) continue;
@@ -208,9 +210,9 @@ export const databaseService = {
         paidRevenuePaise: 0,
         bottlesPerCase: prod.bottles_per_case,
       };
-      cur.paidBottles += Number(si.paid_bottles || 0);
+      cur.paidBottles += Math.max(0, Number(si.paid_bottles || 0) - Number(si.returned_bottles || 0));
       cur.freeBottles += Number(si.free_bottles || 0);
-      cur.paidRevenuePaise += Number(si.line_revenue_paise || 0);
+      cur.paidRevenuePaise += Math.max(0, Number(si.line_revenue_paise || 0) - Number(si.returned_amount_paise || 0));
       pWiseMap.set(si.product_id, cur);
     }
     const productWiseSales = Array.from(pWiseMap.values()).sort((a, b) => b.paidRevenuePaise - a.paidRevenuePaise);
@@ -515,6 +517,9 @@ export const databaseService = {
     sale_date: string;
     reporting_only?: boolean;
     delivery_amount_paise?: number;
+    payment_method?: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+    paid_cash_paise?: number | null;
+    paid_upi_paise?: number | null;
     notes?: string;
     items: Array<{
       product_id: string;
@@ -537,6 +542,26 @@ export const databaseService = {
       p_reporting_only: Boolean(input.reporting_only),
       p_delivery_amount_paise: input.delivery_amount_paise ?? 0,
       p_notes: input.notes ?? '',
+      p_payment_method: input.payment_method ?? 'CASH',
+      p_paid_cash_paise: input.paid_cash_paise ?? null,
+      p_paid_upi_paise: input.paid_upi_paise ?? null,
+    });
+    throwIfError(error);
+    return data as Sale;
+  },
+
+  async updateSalePayment(input: {
+    sale_id: string;
+    payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+    paid_cash_paise?: number | null;
+    paid_upi_paise?: number | null;
+  }): Promise<Sale> {
+    const sb = requireSupabase();
+    const { data, error } = await sb.rpc('update_sale_payment', {
+      p_sale_id: input.sale_id,
+      p_payment_method: input.payment_method,
+      p_paid_cash_paise: input.paid_cash_paise ?? null,
+      p_paid_upi_paise: input.paid_upi_paise ?? null,
     });
     throwIfError(error);
     return data as Sale;
@@ -546,23 +571,36 @@ export const databaseService = {
     const sb = requireSupabase();
     const { data, error } = await sb
       .from('returns')
-      .select('*, products(name), customers(name, shop_name)')
-      .order('return_date', { ascending: false });
+      .select('*, products(name), customers(name, shop_name), sales(invoice_no)')
+      .order('return_date', { ascending: false })
+      .order('created_at', { ascending: false });
     throwIfError(error);
-    return ((data ?? []) as Array<SalesReturn & { products?: { name: string }; customers?: { name: string; shop_name: string } }>).map((r) => ({
+    return (
+      (data ?? []) as Array<
+        SalesReturn & {
+          products?: { name: string };
+          customers?: { name: string; shop_name: string };
+          sales?: { invoice_no: string };
+        }
+      >
+    ).map((r) => ({
       ...r,
       product_name: r.products?.name,
       customer_name: r.customers?.shop_name || r.customers?.name || 'Walk-in',
+      invoice_no: r.sales?.invoice_no ?? null,
     }));
   },
 
   async createSalesReturn(input: {
     customer_id?: string | null;
+    sale_id?: string | null;
+    sale_item_id?: string | null;
     product_id: string;
     quantity: number;
     unit: UnitType;
     condition: 'RESALABLE' | 'DAMAGED';
     refund_paise: number;
+    refund_method?: 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT';
     return_date?: string;
     reason: string;
   }) {
@@ -576,9 +614,12 @@ export const databaseService = {
       p_return_date: input.return_date ?? new Date().toISOString().slice(0, 10),
       p_reason: input.reason,
       p_customer_id: input.customer_id ?? null,
+      p_sale_id: input.sale_id ?? null,
+      p_sale_item_id: input.sale_item_id ?? null,
+      p_refund_method: input.refund_method ?? 'AUTO',
     });
     throwIfError(error);
-    return data;
+    return data as SalesReturn;
   },
 
   // --------------------------------------------------------------------------

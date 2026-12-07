@@ -152,6 +152,11 @@ export type Database = {
           delivery_amount_paise: number;
           total_revenue_paise: number;
           cogs_paise: number;
+          payment_status: 'PAID' | 'PARTIAL' | 'UNPAID';
+          payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+          paid_cash_paise: number;
+          paid_upi_paise: number;
+          returned_amount_paise: number;
           notes: string;
           import_batch_id: string | null;
           source_fingerprint: string | null;
@@ -178,6 +183,8 @@ export type Database = {
           discount_paise: number;
           line_revenue_paise: number;
           cost_snapshot_paise: number;
+          returned_bottles: number;
+          returned_amount_paise: number;
           scheme_id: string | null;
           created_at: string;
         };
@@ -283,6 +290,7 @@ export type Database = {
           created_by: string;
           return_no: string;
           sale_id: string | null;
+          sale_item_id: string | null;
           customer_id: string | null;
           product_id: string;
           quantity: number;
@@ -290,6 +298,7 @@ export type Database = {
           normalized_bottles: number;
           condition: 'RESALABLE' | 'DAMAGED';
           refund_paise: number;
+          refund_method: 'CASH' | 'UPI' | 'DUE_ADJUSTMENT' | 'NONE';
           return_date: string;
           reason: string;
           import_batch_id: string | null;
@@ -299,6 +308,13 @@ export type Database = {
         Insert: Record<string, unknown>;
         Update: Record<string, unknown>;
         Relationships: [
+          {
+            foreignKeyName: 'returns_sale_id_fkey';
+            columns: ['sale_id'];
+            isOneToOne: false;
+            referencedRelation: 'sales';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'returns_product_id_fkey';
             columns: ['product_id'];
@@ -467,6 +483,7 @@ export type Database = {
       record_purchase: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['purchases']['Row'] };
       receive_purchase: { Args: { p_purchase_id: string }; Returns: Database['public']['Tables']['purchases']['Row'] };
       record_sale: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
+      update_sale_payment: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
       record_scheme_fulfilment: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['scheme_fulfilments']['Row'] };
       record_sales_return: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['returns']['Row'] };
       reverse_import_batch: { Args: { p_batch_id: string }; Returns: Database['public']['Tables']['excel_import_batches']['Row'] };
