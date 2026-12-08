@@ -28,6 +28,7 @@ import type {
 } from '../types/domain.ts';
 
 interface SaleLineDraft {
+  brand: string;
   product_id: string;
   paid_qty: number;
   paid_unit: UnitType;
@@ -36,6 +37,33 @@ interface SaleLineDraft {
   unit_price_rupees: string;
   discount_rupees: string;
   scheme_id: string | null;
+}
+
+function extractProductBrand(product: Product): string {
+  let raw = (product.name || '').trim();
+  // Strip parenthetical pack/size/price details e.g. (12 PACK), (20RS), (330ml Can)
+  raw = raw.replace(/\([^)]*\)/g, ' ');
+  // Strip volume/quantity tokens like 1 L, 250 ML, 1LTR, 2.25 ML, 1.75, 300
+  raw = raw.replace(/\b\d+(?:\.\d+)?\s*(?:ml|l|ltr|litre|litres|rs|p|pack)?\b/gi, ' ');
+  // Strip container/packaging descriptors when brand words remain
+  const withoutPkg = raw
+    .replace(/\b(?:rgb|sl|can|cans|tin|tins|pet|tetra|energy|drinking|water)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let candidate = (withoutPkg || raw.replace(/\s+/g, ' ').trim() || product.brand || '').trim();
+  if (!candidate) return 'Other';
+
+  const compact = candidate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (compact === 'THUMS' || compact === 'THUMSUP' || compact === 'THUMPSUP') return 'Thums Up';
+  if (compact === 'MAZA' || compact === 'MAZZA') return 'Maza';
+  if (compact === 'PULPY' || compact === 'MMPULPY') return 'MM Pulpy';
+  if (candidate.toUpperCase() === 'RIM-ZIM' || candidate.toUpperCase() === 'DT') {
+    return candidate.toUpperCase();
+  }
+
+  return candidate
+    .toLowerCase()
+    .replace(/(^|\s|-)([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
 type ReturnDeductMethod = 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT';
@@ -342,7 +370,6 @@ export function SalesPage({
   };
 
   const openNewSale = () => {
-    const first = products[0];
     setCustomerId(customers[0]?.id ?? '');
     setSaleDate(new Date().toISOString().slice(0, 10));
     setInvoiceNo('');
@@ -350,18 +377,19 @@ export function SalesPage({
     setNotes('');
     setPayMode('CASH');
     setPayAmountCustom(false);
-    setPayCashRupees(first ? paiseToRupeesInput(5 * first.selling_price_paise) : '0');
+    setPayCashRupees('0');
     setPayUpiRupees('0');
     setLines(
-      first
+      products.length > 0
         ? [
             {
-              product_id: first.id,
+              brand: '',
+              product_id: '',
               paid_qty: 5,
               paid_unit: 'CASE',
               free_qty: 0,
               free_unit: 'BOTTLE',
-              unit_price_rupees: paiseToRupeesInput(first.selling_price_paise),
+              unit_price_rupees: '0',
               discount_rupees: '0',
               scheme_id: null,
             },
@@ -372,17 +400,17 @@ export function SalesPage({
   };
 
   const addLine = () => {
-    const first = products[0];
-    if (!first) return;
+    if (products.length === 0) return;
     setLines([
       ...lines,
       {
-        product_id: first.id,
+        brand: '',
+        product_id: '',
         paid_qty: 1,
         paid_unit: 'CASE',
         free_qty: 0,
         free_unit: 'BOTTLE',
-        unit_price_rupees: paiseToRupeesInput(first.selling_price_paise),
+        unit_price_rupees: '0',
         discount_rupees: '0',
         scheme_id: null,
       },
@@ -394,6 +422,11 @@ export function SalesPage({
       lines.map((l, i) => {
         if (i !== idx) return l;
         const next = { ...l, ...patch };
+        if (patch.brand !== undefined && patch.brand !== l.brand) {
+          next.product_id = '';
+          next.unit_price_rupees = '0';
+          next.scheme_id = null;
+        }
         if (patch.product_id !== undefined || patch.paid_unit !== undefined) {
           const prod = products.find((p) => p.id === next.product_id);
           if (prod) {
@@ -402,6 +435,8 @@ export function SalesPage({
                 ? prod.selling_price_paise
                 : Math.round(prod.selling_price_paise / Math.max(1, prod.bottles_per_case));
             next.unit_price_rupees = paiseToRupeesInput(p);
+          } else if (patch.product_id !== undefined) {
+            next.unit_price_rupees = '0';
           }
         }
         return next;
@@ -674,6 +709,14 @@ export function SalesPage({
     }
   };
 
+  const availableBrands = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      set.add(extractProductBrand(p));
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [products]);
+
   const totalOutflowSummary = stockCheck.reduce((acc, s) => acc + s.outflowBottles, 0);
 
   const viewingReturns = useMemo(
@@ -925,7 +968,7 @@ export function SalesPage({
             </button>
             <button
               type="button"
-              disabled={hasStockBlock || lines.length === 0}
+              disabled={hasStockBlock || lines.length === 0 || lines.some((l) => !l.product_id)}
               onClick={() => setConfirmOpen(true)}
               className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
             >
@@ -999,6 +1042,9 @@ export function SalesPage({
             <div className="space-y-3">
               {lines.map((line, idx) => {
                 const prod = products.find((p) => p.id === line.product_id);
+                const brandProducts = line.brand
+                  ? products.filter((p) => extractProductBrand(p) === line.brand)
+                  : [];
                 const chk = stockCheck[idx];
                 const matchingScheme = schemes.find(
                   (s) =>
@@ -1011,27 +1057,45 @@ export function SalesPage({
 
                 return (
                   <div key={idx} className="rounded-xl border border-[#D9DEE7] p-3.5 bg-[#F4F6F8]/40 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <select
-                        value={line.product_id}
-                        onChange={(e) => updateLine(idx, { product_id: e.target.value })}
-                        className="h-10 flex-1 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium"
+                        aria-label="Brand"
+                        value={line.brand}
+                        onChange={(e) => updateLine(idx, { brand: e.target.value })}
+                        className="h-10 sm:w-44 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium"
                       >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (Avail: {formatStockQty(p.current_bottles ?? 0, p.bottles_per_case)})
+                        <option value="">Select Brand</option>
+                        {availableBrands.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
                           </option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        disabled={lines.length === 1}
-                        onClick={() => setLines(lines.filter((_, i) => i !== idx))}
-                        className="p-2 text-[#667085] hover:text-[#B42318] disabled:opacity-30"
-                        aria-label="Remove line"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="flex flex-1 items-center gap-2 min-w-0">
+                        <select
+                          aria-label="Product"
+                          value={line.product_id}
+                          disabled={!line.brand}
+                          onChange={(e) => updateLine(idx, { product_id: e.target.value })}
+                          className="h-10 flex-1 min-w-0 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium disabled:bg-[#F4F6F8] disabled:text-[#667085]"
+                        >
+                          <option value="">{line.brand ? 'Select Product' : 'Select Brand First'}</option>
+                          {brandProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} (Avail: {formatStockQty(p.current_bottles ?? 0, p.bottles_per_case)})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={lines.length === 1}
+                          onClick={() => setLines(lines.filter((_, i) => i !== idx))}
+                          className="p-2 text-[#667085] hover:text-[#B42318] disabled:opacity-30 shrink-0"
+                          aria-label="Remove line"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
