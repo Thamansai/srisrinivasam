@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Edit3, History, Package, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpZA, Edit3, History, Package, Plus, Search, Trash2 } from 'lucide-react';
 import { databaseService } from '../services/database.service.ts';
 import { formatDateShort, formatINR, formatStockQty, paiseToRupeesInput, rupeesToPaise } from '../lib/format.ts';
 import { ConfirmDialog, DetailDrawer, EmptyState, PageHeader, StatusTag } from '../components/ui/Primitives.tsx';
@@ -15,6 +15,7 @@ export function ProductsPage({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [brandSortDir, setBrandSortDir] = useState<'asc' | 'desc'>('asc');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState<Product | null>(null);
@@ -59,7 +60,7 @@ export function ProductsPage({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
+    const list = products.filter((p) => {
       if (categoryFilter !== 'ALL' && p.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -69,7 +70,17 @@ export function ProductsPage({
         p.barcode.toLowerCase().includes(q)
       );
     });
-  }, [products, search, categoryFilter]);
+    const dir = brandSortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const aBrand = (a.brand || '').trim();
+      const bBrand = (b.brand || '').trim();
+      if (!aBrand && bBrand) return 1;
+      if (aBrand && !bBrand) return -1;
+      const cmp = aBrand.localeCompare(bBrand, undefined, { sensitivity: 'base' });
+      if (cmp !== 0) return cmp * dir;
+      return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+    });
+  }, [products, search, categoryFilter, brandSortDir]);
 
   const openCreate = () => {
     setEditing(null);
@@ -236,7 +247,21 @@ export function ProductsPage({
               <thead>
                 <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8]/70 text-xs font-semibold text-[#667085]">
                   <th className="px-4 py-3">Product & SKU</th>
-                  <th className="px-4 py-3">Brand</th>
+                  <th className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setBrandSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                      className="inline-flex items-center gap-1 font-semibold text-[#667085] hover:text-[#172033]"
+                      title={`Sort by Brand (${brandSortDir === 'asc' ? 'A–Z' : 'Z–A'})`}
+                    >
+                      <span>Brand</span>
+                      {brandSortDir === 'asc' ? (
+                        <ArrowDownAZ className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      ) : (
+                        <ArrowUpZA className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      )}
+                    </button>
+                  </th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Pack Size</th>
                   <th className="px-4 py-3 text-right">Purchase / Case</th>
