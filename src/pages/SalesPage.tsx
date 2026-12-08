@@ -13,7 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { databaseService } from '../services/database.service.ts';
-import { formatDateShort, formatINR, formatStockQty, paiseToRupeesInput, rupeesToPaise } from '../lib/format.ts';
+import {
+  FREE_BOTTLE_CHARGE_PAISE,
+  formatDateShort,
+  formatINR,
+  formatStockQty,
+  paiseToRupeesInput,
+  rupeesToPaise,
+} from '../lib/format.ts';
 import { ConfirmDialog, DetailDrawer, EmptyState, PageHeader, StatusTag } from '../components/ui/Primitives.tsx';
 import type {
   BusinessSettings,
@@ -461,9 +468,18 @@ export function SalesPage({
     0
   );
   const totalDiscountPaise = lines.reduce((acc, l) => acc + rupeesToPaise(l.discount_rupees), 0);
+  const freeBottleChargePaise = lines.reduce((acc, l) => {
+    const freeQty = Math.max(0, l.free_qty);
+    if (freeQty === 0) return acc;
+    const prod = products.find((p) => p.id === l.product_id);
+    const freeBottles =
+      l.free_unit === 'CASE' ? (prod ? freeQty * prod.bottles_per_case : 0) : freeQty;
+    return acc + freeBottles * FREE_BOTTLE_CHARGE_PAISE;
+  }, 0);
   const deliveryPaise = settings?.delivery_policy === 'DISABLED' ? 0 : rupeesToPaise(deliveryRupees);
   const totalRevenuePaise =
     Math.max(0, subtotalPaise - totalDiscountPaise) +
+    freeBottleChargePaise +
     (settings?.delivery_policy === 'CUSTOMER_CHARGE' ? deliveryPaise : 0);
 
   const createPayBreakdown = computePaidBreakdown(
@@ -523,6 +539,7 @@ export function SalesPage({
         customer_id: customerId || null,
         sale_date: saleDate,
         delivery_amount_paise: deliveryPaise,
+        free_bottle_charge_paise: freeBottleChargePaise,
         payment_method: payMode,
         paid_cash_paise: createPayBreakdown.cashPaise,
         paid_upi_paise: createPayBreakdown.upiPaise,
@@ -1319,6 +1336,10 @@ export function SalesPage({
               <span>Discounts</span>
               <span className="font-mono tabular-nums">-{formatINR(totalDiscountPaise)}</span>
             </div>
+            <div className="flex justify-between text-[#3D4A63]">
+              <span>Free Bottle Charge</span>
+              <span className="font-mono tabular-nums">{formatINR(freeBottleChargePaise)}</span>
+            </div>
             {settings?.delivery_policy === 'CUSTOMER_CHARGE' && deliveryPaise > 0 && (
               <div className="flex justify-between text-[#3D4A63]">
                 <span>Delivery Charge</span>
@@ -1808,6 +1829,12 @@ export function SalesPage({
             )}
 
             <div className="rounded-lg bg-[#F4F6F8] p-3 text-xs space-y-1">
+              {Number(viewing.free_bottle_charge_paise ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-[#667085]">Free Bottle Charge</span>
+                  <span className="font-mono tabular-nums">{formatINR(Number(viewing.free_bottle_charge_paise ?? 0))}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-[#667085]">Cost of Goods Sold (Paid + Free)</span>
                 <span className="font-mono tabular-nums">{formatINR(viewing.cogs_paise)}</span>

@@ -152,6 +152,7 @@ export interface Sale {
   subtotal_paise: number;
   discount_paise: number;
   delivery_amount_paise: number;
+  free_bottle_charge_paise?: number;
   total_revenue_paise: number;
   cogs_paise: number;
   payment_status?: PaymentStatus;

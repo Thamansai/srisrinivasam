@@ -517,6 +517,7 @@ export const databaseService = {
     sale_date: string;
     reporting_only?: boolean;
     delivery_amount_paise?: number;
+    free_bottle_charge_paise?: number;
     payment_method?: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
     paid_cash_paise?: number | null;
     paid_upi_paise?: number | null;
@@ -545,6 +546,7 @@ export const databaseService = {
       p_payment_method: input.payment_method ?? 'CASH',
       p_paid_cash_paise: input.paid_cash_paise ?? null,
       p_paid_upi_paise: input.paid_upi_paise ?? null,
+      p_free_bottle_charge_paise: input.free_bottle_charge_paise ?? 0,
     });
     throwIfError(error);
     return data as Sale;

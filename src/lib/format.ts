@@ -1,3 +1,5 @@
+export const FREE_BOTTLE_CHARGE_PAISE = 100; // ₹1 per free/scheme bottle
+
 export function formatINR(paise: number | undefined | null): string {
   const val = (paise ?? 0) / 100;
   return new Intl.NumberFormat('en-IN', {
