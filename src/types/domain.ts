@@ -8,8 +8,8 @@ export type CompanyFreeCostPolicy = 'ZERO_COST' | 'ALLOCATED';
 
 export type PurchaseStatus = 'DRAFT' | 'RECEIVED' | 'CANCELLED';
 export type SaleStatus = 'COMPLETED' | 'REPORTING_ONLY' | 'CANCELLED';
-export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID';
-export type PaymentMethod = 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID' | 'LOADED';
+export type PaymentMethod = 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID' | 'LOADED';
 export type RefundMethod = 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT' | 'NONE';
 export type SchemeDirection = 'COMPANY_TO_DISTRIBUTOR' | 'DISTRIBUTOR_TO_CUSTOMER';
 export type SchemeStatus = 'ACTIVE' | 'PAUSED' | 'EXPIRED';
@@ -138,6 +138,8 @@ export interface SaleItem {
   line_revenue_paise: number;
   cost_snapshot_paise: number;
   returned_bottles?: number;
+  returned_paid_bottles?: number;
+  returned_free_bottles?: number;
   returned_amount_paise?: number;
   scheme_id: string | null;
 }
@@ -147,6 +149,7 @@ export interface Sale {
   invoice_no: string;
   customer_id: string | null;
   customer_name_snapshot: string;
+  customer_phone_snapshot?: string;
   sale_date: string;
   status: SaleStatus;
   subtotal_paise: number;
@@ -164,6 +167,20 @@ export interface Sale {
   import_batch_id: string | null;
   created_at: string;
   items?: SaleItem[];
+  due_entries?: InvoiceDue[];
+}
+
+export interface InvoiceDue {
+  id: string;
+  sale_id: string;
+  customer_name: string;
+  customer_phone: string;
+  due_amount_paise: number;
+  paid_amount_paise: number;
+  status: 'UNPAID' | 'PARTIAL' | 'PAID';
+  collected_date?: string | null;
+  notes: string;
+  created_at: string;
 }
 
 export interface Scheme {

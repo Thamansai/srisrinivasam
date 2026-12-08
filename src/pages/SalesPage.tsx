@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Check,
-  Edit3,
+  CheckCircle2,
   Eye,
   Plus,
   Printer,
@@ -46,6 +46,46 @@ interface SaleLineDraft {
   scheme_id: string | null;
 }
 
+interface ConfirmReturnLineDraft {
+  sale_item_id: string;
+  product_name: string;
+  bottles_per_case: number;
+  paid_unit: UnitType;
+  max_paid_qty: number;
+  max_paid_bottles: number;
+  return_paid_qty: number;
+  return_paid_bottles: number;
+  free_unit: UnitType;
+  max_free_qty: number;
+  max_free_bottles: number;
+  return_free_qty: number;
+  return_free_bottles: number;
+  unit_price_paise: number;
+}
+
+function computeConfirmLineReturnedValuePaise(l: ConfirmReturnLineDraft): number {
+  const bpc = Math.max(1, l.bottles_per_case);
+  const paidVal =
+    l.paid_unit === 'CASE'
+      ? Math.max(0, l.return_paid_qty) * l.unit_price_paise +
+        Math.round((l.unit_price_paise * Math.max(0, l.return_paid_bottles)) / bpc)
+      : (Math.max(0, l.return_paid_qty) + Math.max(0, l.return_paid_bottles)) * l.unit_price_paise;
+
+  const returnedFreeBottles =
+    (l.free_unit === 'CASE' ? Math.max(0, l.return_free_qty) * bpc : Math.max(0, l.return_free_qty)) +
+    Math.max(0, l.return_free_bottles);
+  const freeChargeCredit = returnedFreeBottles * FREE_BOTTLE_CHARGE_PAISE;
+
+  return paidVal + freeChargeCredit;
+}
+
+interface ConfirmDueRowDraft {
+  row_id: string;
+  customer_name: string;
+  customer_phone: string;
+  due_amount_rupees: string;
+}
+
 function extractProductBrand(product: Product): string {
   let raw = (product.name || '').trim();
   // Strip parenthetical pack/size/price details e.g. (12 PACK), (20RS), (330ml Can)
@@ -75,32 +115,6 @@ function extractProductBrand(product: Product): string {
 
 type ReturnDeductMethod = 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT';
 
-function computePaidBreakdown(
-  mode: PaymentMethod,
-  totalPaise: number,
-  cashInputRupees: string,
-  upiInputRupees: string,
-  autoFullSingleMode: boolean
-): { cashPaise: number; upiPaise: number; duePaise: number } {
-  const safeTotal = Math.max(0, totalPaise);
-  if (mode === 'UNPAID') {
-    return { cashPaise: 0, upiPaise: 0, duePaise: safeTotal };
-  }
-  if (mode === 'CASH') {
-    const rawCash = autoFullSingleMode ? safeTotal : rupeesToPaise(cashInputRupees);
-    const cashPaise = Math.min(safeTotal, Math.max(0, rawCash));
-    return { cashPaise, upiPaise: 0, duePaise: Math.max(0, safeTotal - cashPaise) };
-  }
-  if (mode === 'UPI') {
-    const rawUpi = autoFullSingleMode ? safeTotal : rupeesToPaise(upiInputRupees);
-    const upiPaise = Math.min(safeTotal, Math.max(0, rawUpi));
-    return { cashPaise: 0, upiPaise, duePaise: Math.max(0, safeTotal - upiPaise) };
-  }
-  const cashPaise = Math.min(safeTotal, Math.max(0, rupeesToPaise(cashInputRupees)));
-  const upiPaise = Math.min(Math.max(0, safeTotal - cashPaise), Math.max(0, rupeesToPaise(upiInputRupees)));
-  return { cashPaise, upiPaise, duePaise: Math.max(0, safeTotal - cashPaise - upiPaise) };
-}
-
 function getSalePaymentSummary(sale: Sale) {
   const cash = Number(sale.paid_cash_paise ?? 0);
   const upi = Number(sale.paid_upi_paise ?? 0);
@@ -122,6 +136,8 @@ function formatPaymentMethodLabel(method: PaymentMethod): string {
       return 'Cash + UPI';
     case 'UNPAID':
       return 'Unpaid / Credit';
+    case 'LOADED':
+      return 'Vehicle Loaded';
   }
 }
 
@@ -146,79 +162,6 @@ function suggestItemRefundPaise(item: SaleItem | undefined, qty: number, unit: U
   if (item.paid_bottles <= 0 || remainingItemRev <= 0) return 0;
   const perBottlePaise = item.line_revenue_paise / Math.max(1, item.paid_bottles);
   return Math.min(remainingItemRev, Math.round(perBottlePaise * retBottles));
-}
-
-function previewReturnDeduction(
-  sale: Sale,
-  refundPaise: number,
-  method: ReturnDeductMethod
-): {
-  newTotal: number;
-  newCash: number;
-  newUpi: number;
-  newDue: number;
-  cashDeducted: number;
-  upiDeducted: number;
-  dueReduced: number;
-} {
-  const oldTotal = Math.max(0, sale.total_revenue_paise);
-  const applied = Math.min(oldTotal, Math.max(0, refundPaise));
-  const oldCash = Math.max(0, sale.paid_cash_paise ?? 0);
-  const oldUpi = Math.max(0, sale.paid_upi_paise ?? 0);
-  const oldDue = Math.max(0, oldTotal - (oldCash + oldUpi));
-  const newTotal = Math.max(0, oldTotal - applied);
-  let newCash = oldCash;
-  let newUpi = oldUpi;
-
-  if (applied > 0) {
-    if (method === 'CASH') {
-      const fromCash = Math.min(newCash, applied);
-      newCash -= fromCash;
-      if (newCash + newUpi > newTotal) {
-        newUpi = Math.max(0, newUpi - Math.min(newUpi, newCash + newUpi - newTotal));
-      }
-    } else if (method === 'UPI') {
-      const fromUpi = Math.min(newUpi, applied);
-      newUpi -= fromUpi;
-      if (newCash + newUpi > newTotal) {
-        newCash = Math.max(0, newCash - Math.min(newCash, newCash + newUpi - newTotal));
-      }
-    } else if (method === 'DUE_ADJUSTMENT') {
-      if (newCash + newUpi > newTotal) {
-        let over = newCash + newUpi - newTotal;
-        const fromCash = Math.min(newCash, over);
-        newCash -= fromCash;
-        over -= fromCash;
-        newUpi = Math.max(0, newUpi - Math.min(newUpi, over));
-      }
-    } else {
-      if (oldDue < applied) {
-        let excess = applied - oldDue;
-        if (newCash >= newUpi) {
-          const fromCash = Math.min(newCash, excess);
-          newCash -= fromCash;
-          excess -= fromCash;
-          newUpi = Math.max(0, newUpi - Math.min(newUpi, excess));
-        } else {
-          const fromUpi = Math.min(newUpi, excess);
-          newUpi -= fromUpi;
-          excess -= fromUpi;
-          newCash = Math.max(0, newCash - Math.min(newCash, excess));
-        }
-      }
-    }
-  }
-
-  const newDue = Math.max(0, newTotal - (newCash + newUpi));
-  return {
-    newTotal,
-    newCash,
-    newUpi,
-    newDue,
-    cashDeducted: Math.max(0, oldCash - newCash),
-    upiDeducted: Math.max(0, oldUpi - newUpi),
-    dueReduced: Math.max(0, oldDue - newDue),
-  };
 }
 
 export function SalesPage({
@@ -248,30 +191,31 @@ export function SalesPage({
   const [deliveryRupees, setDeliveryRupees] = useState('0');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<SaleLineDraft[]>([]);
-  const [payMode, setPayMode] = useState<PaymentMethod>('CASH');
-  const [payAmountCustom, setPayAmountCustom] = useState(false);
-  const [payCashRupees, setPayCashRupees] = useState('0');
-  const [payUpiRupees, setPayUpiRupees] = useState('0');
   const [submitting, setSubmitting] = useState(false);
 
-  // Invoice Detail Drawer: Edit Payment state
-  const [editPayOpen, setEditPayOpen] = useState(false);
-  const [editPayMode, setEditPayMode] = useState<PaymentMethod>('CASH');
-  const [editCashRupees, setEditCashRupees] = useState('0');
-  const [editUpiRupees, setEditUpiRupees] = useState('0');
-  const [editPayAutoFull, setEditPayAutoFull] = useState(true);
-  const [savingPayment, setSavingPayment] = useState(false);
+  // Confirm Loaded Invoice Modal state
+  const [confirmModalSale, setConfirmModalSale] = useState<Sale | null>(null);
+  const [confirmReturnLines, setConfirmReturnLines] = useState<ConfirmReturnLineDraft[]>([]);
+  const [confirmPayMode, setConfirmPayMode] = useState<'CASH' | 'UPI' | 'CASH_AND_UPI'>('CASH');
+  const [confirmCashRupees, setConfirmCashRupees] = useState('0');
+  const [confirmUpiRupees, setConfirmUpiRupees] = useState('0');
+  const [confirmPayTouched, setConfirmPayTouched] = useState(false);
+  const [confirmDueRows, setConfirmDueRows] = useState<ConfirmDueRowDraft[]>([
+    { row_id: 'due-1', customer_name: '', customer_phone: '', due_amount_rupees: '' },
+  ]);
+  const [confirmingInvoice, setConfirmingInvoice] = useState(false);
 
-  // Invoice Detail Drawer: Return Items on Invoice state
-  const [invReturnOpen, setInvReturnOpen] = useState(false);
-  const [invRetItemId, setInvRetItemId] = useState<string>('');
-  const [invRetQty, setInvRetQty] = useState('1');
-  const [invRetUnit, setInvRetUnit] = useState<UnitType>('CASE');
-  const [invRetCondition, setInvRetCondition] = useState<'RESALABLE' | 'DAMAGED'>('RESALABLE');
-  const [invRetRefundRupees, setInvRetRefundRupees] = useState('0');
-  const [invRetMethod, setInvRetMethod] = useState<ReturnDeductMethod>('AUTO');
-  const [invRetReason, setInvRetReason] = useState('Returned by shopkeeper to godown');
-  const [savingInvReturn, setSavingInvReturn] = useState(false);
+  // Per-Customer Due Collection Modal state
+  const [dueModalTarget, setDueModalTarget] = useState<{
+    sale: Sale;
+    dueId: string | null;
+    customerName: string;
+    customerPhone: string;
+    remainingPaise: number;
+  } | null>(null);
+  const [dueCollectRupees, setDueCollectRupees] = useState('');
+  const [dueCollectDate, setDueCollectDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [savingDueCollect, setSavingDueCollect] = useState(false);
 
   // Standalone Record Return Drawer state
   const [retCustomerId, setRetCustomerId] = useState<string>('');
@@ -323,57 +267,6 @@ export function SalesPage({
 
   const openInvoiceDrawer = (sale: Sale) => {
     setViewing(sale);
-    setEditPayOpen(false);
-    setInvReturnOpen(false);
-    const summary = getSalePaymentSummary(sale);
-    setEditPayMode(summary.method);
-    setEditCashRupees(paiseToRupeesInput(summary.cash));
-    setEditUpiRupees(paiseToRupeesInput(summary.upi));
-    setEditPayAutoFull(false);
-  };
-
-  const startEditPayment = () => {
-    if (!viewing) return;
-    const summary = getSalePaymentSummary(viewing);
-    setEditPayMode(summary.method);
-    setEditCashRupees(paiseToRupeesInput(summary.cash));
-    setEditUpiRupees(paiseToRupeesInput(summary.upi));
-    setEditPayAutoFull(false);
-    setEditPayOpen(true);
-    setInvReturnOpen(false);
-  };
-
-  const openInvoiceReturnForm = (preferredItem?: SaleItem) => {
-    if (!viewing) return;
-    const returnableItems = (viewing.items ?? []).filter(
-      (it) => it.paid_bottles + it.free_bottles - Number(it.returned_bottles ?? 0) > 0
-    );
-    const chosen = preferredItem ?? returnableItems[0] ?? viewing.items?.[0];
-    if (!chosen) return;
-    const bpc = Math.max(1, chosen.bottles_per_case ?? 24);
-    const remBtls = Math.max(0, chosen.paid_bottles + chosen.free_bottles - Number(chosen.returned_bottles ?? 0));
-    const defaultUnit: UnitType = remBtls >= bpc ? chosen.paid_unit : 'BOTTLE';
-    const defaultQty = 1;
-    const suggested = suggestItemRefundPaise(chosen, defaultQty, defaultUnit);
-    const summary = getSalePaymentSummary(viewing);
-    const defaultMethod: ReturnDeductMethod =
-      summary.due >= suggested
-        ? 'DUE_ADJUSTMENT'
-        : summary.upi > 0 && summary.cash === 0
-          ? 'UPI'
-          : summary.cash > 0 && summary.upi === 0
-            ? 'CASH'
-            : 'AUTO';
-
-    setInvRetItemId(chosen.id);
-    setInvRetUnit(defaultUnit);
-    setInvRetQty(String(defaultQty));
-    setInvRetCondition('RESALABLE');
-    setInvRetRefundRupees(paiseToRupeesInput(suggested));
-    setInvRetMethod(defaultMethod);
-    setInvRetReason('Returned to godown');
-    setInvReturnOpen(true);
-    setEditPayOpen(false);
   };
 
   const openNewSale = () => {
@@ -382,10 +275,6 @@ export function SalesPage({
     setInvoiceNo('');
     setDeliveryRupees('0');
     setNotes('');
-    setPayMode('CASH');
-    setPayAmountCustom(false);
-    setPayCashRupees('0');
-    setPayUpiRupees('0');
     setLines(
       products.length > 0
         ? [
@@ -482,35 +371,12 @@ export function SalesPage({
     freeBottleChargePaise +
     (settings?.delivery_policy === 'CUSTOMER_CHARGE' ? deliveryPaise : 0);
 
-  const createPayBreakdown = computePaidBreakdown(
-    payMode,
-    totalRevenuePaise,
-    payCashRupees,
-    payUpiRupees,
-    !payAmountCustom && (payMode === 'CASH' || payMode === 'UPI')
-  );
-
-  const handleCreatePayModeChange = (nextMode: PaymentMethod) => {
-    setPayMode(nextMode);
-    if (nextMode === 'CASH') {
-      setPayAmountCustom(false);
-      setPayCashRupees(paiseToRupeesInput(totalRevenuePaise));
-      setPayUpiRupees('0');
-    } else if (nextMode === 'UPI') {
-      setPayAmountCustom(false);
-      setPayCashRupees('0');
-      setPayUpiRupees(paiseToRupeesInput(totalRevenuePaise));
-    } else if (nextMode === 'UNPAID') {
-      setPayAmountCustom(false);
-      setPayCashRupees('0');
-      setPayUpiRupees('0');
-    } else {
-      setPayAmountCustom(true);
-      const half = Math.round(totalRevenuePaise / 2);
-      setPayCashRupees(paiseToRupeesInput(half));
-      setPayUpiRupees(paiseToRupeesInput(Math.max(0, totalRevenuePaise - half)));
-    }
-  };
+  const selectedCustomerObj = customers.find((c) => c.id === customerId);
+  const selectedCustomerLabel = selectedCustomerObj
+    ? selectedCustomerObj.shop_name
+      ? `${selectedCustomerObj.shop_name} (${selectedCustomerObj.name})`
+      : selectedCustomerObj.name
+    : 'Walk-in Retailer';
 
   const stockCheck = lines.map((l) => {
     const prod = products.find((p) => p.id === l.product_id);
@@ -540,9 +406,9 @@ export function SalesPage({
         sale_date: saleDate,
         delivery_amount_paise: deliveryPaise,
         free_bottle_charge_paise: freeBottleChargePaise,
-        payment_method: payMode,
-        paid_cash_paise: createPayBreakdown.cashPaise,
-        paid_upi_paise: createPayBreakdown.upiPaise,
+        payment_method: 'LOADED',
+        paid_cash_paise: 0,
+        paid_upi_paise: 0,
         notes: notes.trim(),
         items: lines.map((l) => ({
           product_id: l.product_id,
@@ -557,107 +423,15 @@ export function SalesPage({
       });
       onToast({
         type: 'success',
-        message: `Recorded invoice ${created.invoice_no} (${formatINR(created.total_revenue_paise)} · ${formatPaymentMethodLabel(payMode)}).`,
+        message: `Loaded ${totalOutflowSummary} bottles onto vehicle (${created.invoice_no}) for ${selectedCustomerLabel}.`,
       });
       setConfirmOpen(false);
       setCreateOpen(false);
       await loadData();
     } catch (err) {
-      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Failed to record sale' });
+      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Failed to load vehicle stock' });
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleSaveInvoicePayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!viewing) return;
-    const breakdown = computePaidBreakdown(
-      editPayMode,
-      viewing.total_revenue_paise,
-      editCashRupees,
-      editUpiRupees,
-      editPayAutoFull && (editPayMode === 'CASH' || editPayMode === 'UPI')
-    );
-    setSavingPayment(true);
-    try {
-      await databaseService.updateSalePayment({
-        sale_id: viewing.id,
-        payment_method: editPayMode,
-        paid_cash_paise: breakdown.cashPaise,
-        paid_upi_paise: breakdown.upiPaise,
-      });
-      onToast({ type: 'success', message: `Updated payment for invoice ${viewing.invoice_no}.` });
-      setEditPayOpen(false);
-      await loadData(viewing.id);
-    } catch (err) {
-      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Failed to update payment' });
-    } finally {
-      setSavingPayment(false);
-    }
-  };
-
-  const selectedInvItem = useMemo(
-    () => (viewing?.items ?? []).find((it) => it.id === invRetItemId),
-    [viewing, invRetItemId]
-  );
-
-  const invRetParsedQty = Math.max(1, parseInt(invRetQty, 10) || 1);
-  const invRetRefundPaise = rupeesToPaise(invRetRefundRupees);
-  const invReturnPreview = useMemo(
-    () => (viewing ? previewReturnDeduction(viewing, invRetRefundPaise, invRetMethod) : null),
-    [viewing, invRetRefundPaise, invRetMethod]
-  );
-
-  const handleInvItemOrQtyChange = (nextItemId: string, nextQtyStr: string, nextUnit: UnitType) => {
-    setInvRetItemId(nextItemId);
-    setInvRetQty(nextQtyStr);
-    setInvRetUnit(nextUnit);
-    const it = (viewing?.items ?? []).find((x) => x.id === nextItemId);
-    const qtyNum = Math.max(0, parseInt(nextQtyStr, 10) || 0);
-    if (it && qtyNum > 0) {
-      setInvRetRefundRupees(paiseToRupeesInput(suggestItemRefundPaise(it, qtyNum, nextUnit)));
-    }
-  };
-
-  const handleSubmitInvoiceReturn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!viewing || !selectedInvItem) {
-      onToast({ type: 'error', message: 'Select an invoice item to return.' });
-      return;
-    }
-    const qty = Math.max(1, parseInt(invRetQty, 10) || 0);
-    if (qty <= 0) {
-      onToast({ type: 'error', message: 'Return quantity must be at least 1.' });
-      return;
-    }
-    setSavingInvReturn(true);
-    try {
-      await databaseService.createSalesReturn({
-        customer_id: viewing.customer_id,
-        sale_id: viewing.id,
-        sale_item_id: selectedInvItem.id,
-        product_id: selectedInvItem.product_id,
-        quantity: qty,
-        unit: invRetUnit,
-        condition: invRetCondition,
-        refund_paise: invRetRefundPaise,
-        refund_method: invRetMethod,
-        reason: invRetReason.trim() || `Returned from invoice ${viewing.invoice_no}`,
-      });
-      onToast({
-        type: 'success',
-        message:
-          invRetCondition === 'RESALABLE'
-            ? `Returned ${qty} ${invRetUnit.toLowerCase()} to godown & updated invoice ${viewing.invoice_no}.`
-            : `Logged damaged return & updated invoice ${viewing.invoice_no}.`,
-      });
-      setInvReturnOpen(false);
-      await loadData(viewing.id);
-    } catch (err) {
-      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Failed to process invoice return' });
-    } finally {
-      setSavingInvReturn(false);
     }
   };
 
@@ -736,12 +510,395 @@ export function SalesPage({
 
   const totalOutflowSummary = stockCheck.reduce((acc, s) => acc + s.outflowBottles, 0);
 
+  const latestReturnDateBySaleId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of returns) {
+      if (!r.sale_id) continue;
+      const existing = map.get(r.sale_id);
+      if (!existing || r.return_date > existing) {
+        map.set(r.sale_id, r.return_date);
+      }
+    }
+    return map;
+  }, [returns]);
+
   const viewingReturns = useMemo(
     () => (viewing ? returns.filter((r) => r.sale_id === viewing.id) : []),
     [viewing, returns]
   );
 
   const viewingPaySummary = viewing ? getSalePaymentSummary(viewing) : null;
+
+  const openConfirmInvoiceModal = (sale: Sale) => {
+    const isUpdateMode = sale.payment_status !== 'LOADED';
+    const drafts: ConfirmReturnLineDraft[] = (sale.items ?? []).map((item) => {
+      const bpc = Math.max(
+        1,
+        item.bottles_per_case ?? products.find((p) => p.id === item.product_id)?.bottles_per_case ?? 24
+      );
+      const prevPaidBtl = Number(item.returned_paid_bottles ?? 0);
+      const prevFreeBtl = Number(item.returned_free_bottles ?? 0);
+      const returnPaidQty = isUpdateMode
+        ? item.paid_unit === 'CASE'
+          ? Math.floor(prevPaidBtl / bpc)
+          : prevPaidBtl
+        : 0;
+      const returnPaidBottles = isUpdateMode && item.paid_unit === 'CASE' ? prevPaidBtl % bpc : 0;
+      const returnFreeQty = isUpdateMode
+        ? item.free_unit === 'CASE'
+          ? Math.floor(prevFreeBtl / bpc)
+          : prevFreeBtl
+        : 0;
+      const returnFreeBottles = isUpdateMode && item.free_unit === 'CASE' ? prevFreeBtl % bpc : 0;
+
+      return {
+        sale_item_id: item.id,
+        product_name: item.product_name || 'Product',
+        bottles_per_case: bpc,
+        paid_unit: item.paid_unit,
+        max_paid_qty: Math.max(0, item.paid_qty),
+        max_paid_bottles: Math.max(0, item.paid_bottles),
+        return_paid_qty: returnPaidQty,
+        return_paid_bottles: returnPaidBottles,
+        free_unit: item.free_unit,
+        max_free_qty: Math.max(0, item.free_qty),
+        max_free_bottles: Math.max(0, item.free_bottles),
+        return_free_qty: returnFreeQty,
+        return_free_bottles: returnFreeBottles,
+        unit_price_paise: Math.max(0, item.unit_price_paise),
+      };
+    });
+
+    const loadAmount = isUpdateMode
+      ? Math.max(0, Number(sale.total_revenue_paise ?? 0) + Number(sale.returned_amount_paise ?? 0))
+      : Math.max(0, sale.subtotal_paise + Number(sale.free_bottle_charge_paise ?? 0));
+
+    setConfirmModalSale(sale);
+    setConfirmReturnLines(drafts);
+
+    if (isUpdateMode) {
+      const cash = Math.max(0, Number(sale.paid_cash_paise ?? 0));
+      const upi = Math.max(0, Number(sale.paid_upi_paise ?? 0));
+      const initMode: 'CASH' | 'UPI' | 'CASH_AND_UPI' =
+        cash > 0 && upi > 0 ? 'CASH_AND_UPI' : upi > 0 ? 'UPI' : 'CASH';
+      setConfirmPayMode(initMode);
+      setConfirmCashRupees(paiseToRupeesInput(cash));
+      setConfirmUpiRupees(paiseToRupeesInput(upi));
+      setConfirmPayTouched(true);
+
+      const activeDues = (sale.due_entries ?? []).filter(
+        (d) => Math.max(0, d.due_amount_paise - d.paid_amount_paise) > 0
+      );
+      if (activeDues.length > 0) {
+        setConfirmDueRows(
+          activeDues.map((d) => ({
+            row_id: d.id,
+            customer_name: d.customer_name,
+            customer_phone: d.customer_phone ?? '',
+            due_amount_rupees: paiseToRupeesInput(
+              Math.max(0, d.due_amount_paise - d.paid_amount_paise)
+            ),
+          }))
+        );
+      } else {
+        const legacyDue = Math.max(0, sale.total_revenue_paise - (cash + upi));
+        setConfirmDueRows([
+          {
+            row_id: crypto.randomUUID(),
+            customer_name: legacyDue > 0 ? sale.customer_name_snapshot : '',
+            customer_phone: legacyDue > 0 ? sale.customer_phone_snapshot ?? '' : '',
+            due_amount_rupees: legacyDue > 0 ? paiseToRupeesInput(legacyDue) : '',
+          },
+        ]);
+      }
+    } else {
+      setConfirmPayMode('CASH');
+      setConfirmCashRupees(paiseToRupeesInput(loadAmount));
+      setConfirmUpiRupees('0');
+      setConfirmPayTouched(false);
+      setConfirmDueRows([
+        { row_id: crypto.randomUUID(), customer_name: '', customer_phone: '', due_amount_rupees: '' },
+      ]);
+    }
+  };
+
+  const confirmIsUpdateMode = Boolean(confirmModalSale && confirmModalSale.payment_status !== 'LOADED');
+  const confirmLoadAmountPaise = confirmModalSale
+    ? confirmIsUpdateMode
+      ? Math.max(
+          0,
+          Number(confirmModalSale.total_revenue_paise ?? 0) +
+            Number(confirmModalSale.returned_amount_paise ?? 0)
+        )
+      : Math.max(
+          0,
+          confirmModalSale.subtotal_paise + Number(confirmModalSale.free_bottle_charge_paise ?? 0)
+        )
+    : 0;
+  const confirmReturnedValuePaise = confirmReturnLines.reduce(
+    (acc, l) => acc + computeConfirmLineReturnedValuePaise(l),
+    0
+  );
+  const confirmNetSoldPaise = Math.max(0, confirmLoadAmountPaise - confirmReturnedValuePaise);
+  const confirmCollectedCashPaise =
+    confirmPayMode === 'UPI' ? 0 : Math.max(0, rupeesToPaise(confirmCashRupees));
+  const confirmCollectedUpiPaise =
+    confirmPayMode === 'CASH' ? 0 : Math.max(0, rupeesToPaise(confirmUpiRupees));
+  const confirmCollectedAmountPaise = confirmCollectedCashPaise + confirmCollectedUpiPaise;
+  const confirmIsBalanced =
+    confirmReturnedValuePaise + confirmCollectedAmountPaise === confirmLoadAmountPaise;
+  const confirmIsOverCollected =
+    confirmReturnedValuePaise + confirmCollectedAmountPaise > confirmLoadAmountPaise;
+  const confirmDueAmountPaise = Math.max(
+    0,
+    confirmLoadAmountPaise - confirmReturnedValuePaise - confirmCollectedAmountPaise
+  );
+  const confirmEnteredDueSumPaise = confirmDueRows.reduce(
+    (acc, r) => acc + Math.max(0, rupeesToPaise(r.due_amount_rupees)),
+    0
+  );
+  const confirmDueSumMatches = confirmEnteredDueSumPaise === confirmDueAmountPaise;
+  const confirmDueRowsHaveDetails = confirmDueRows.every(
+    (r) => r.customer_name.trim().length > 0 && rupeesToPaise(r.due_amount_rupees) > 0
+  );
+  const confirmDueValid =
+    confirmDueAmountPaise === 0 || (confirmDueSumMatches && confirmDueRowsHaveDetails);
+
+  const updateConfirmReturnLine = (
+    saleItemId: string,
+    patch: Partial<
+      Pick<
+        ConfirmReturnLineDraft,
+        'return_paid_qty' | 'return_paid_bottles' | 'return_free_qty' | 'return_free_bottles'
+      >
+    >
+  ) => {
+    const nextLines = confirmReturnLines.map((l) => {
+      if (l.sale_item_id !== saleItemId) return l;
+      const bpc = Math.max(1, l.bottles_per_case);
+      const paidMult = l.paid_unit === 'CASE' ? bpc : 1;
+      const nextPaid =
+        patch.return_paid_qty !== undefined
+          ? Math.min(l.max_paid_qty, Math.max(0, patch.return_paid_qty))
+          : l.return_paid_qty;
+      const maxPaidExtra = Math.max(0, l.max_paid_bottles - nextPaid * paidMult);
+      const nextPaidBottles = Math.min(
+        maxPaidExtra,
+        Math.max(
+          0,
+          patch.return_paid_bottles !== undefined ? patch.return_paid_bottles : l.return_paid_bottles
+        )
+      );
+
+      const freeMult = l.free_unit === 'CASE' ? bpc : 1;
+      const nextFree =
+        patch.return_free_qty !== undefined
+          ? Math.min(l.max_free_qty, Math.max(0, patch.return_free_qty))
+          : l.return_free_qty;
+      const maxFreeExtra = Math.max(0, l.max_free_bottles - nextFree * freeMult);
+      const nextFreeBottles = Math.min(
+        maxFreeExtra,
+        Math.max(
+          0,
+          patch.return_free_bottles !== undefined ? patch.return_free_bottles : l.return_free_bottles
+        )
+      );
+
+      return {
+        ...l,
+        return_paid_qty: nextPaid,
+        return_paid_bottles: nextPaidBottles,
+        return_free_qty: nextFree,
+        return_free_bottles: nextFreeBottles,
+      };
+    });
+    setConfirmReturnLines(nextLines);
+    if (!confirmPayTouched && confirmModalSale) {
+      const nextReturned = nextLines.reduce(
+        (acc, l) => acc + computeConfirmLineReturnedValuePaise(l),
+        0
+      );
+      const nextLoadAmount = Math.max(
+        0,
+        confirmModalSale.subtotal_paise + Number(confirmModalSale.free_bottle_charge_paise ?? 0)
+      );
+      const nextCollect = Math.max(0, nextLoadAmount - nextReturned);
+      if (confirmPayMode === 'CASH') {
+        setConfirmCashRupees(paiseToRupeesInput(nextCollect));
+        setConfirmUpiRupees('0');
+      } else if (confirmPayMode === 'UPI') {
+        setConfirmCashRupees('0');
+        setConfirmUpiRupees(paiseToRupeesInput(nextCollect));
+      }
+    }
+  };
+
+  const handleConfirmPayModeChange = (mode: 'CASH' | 'UPI' | 'CASH_AND_UPI') => {
+    setConfirmPayMode(mode);
+    if (!confirmPayTouched) {
+      if (mode === 'CASH') {
+        setConfirmCashRupees(paiseToRupeesInput(confirmNetSoldPaise));
+        setConfirmUpiRupees('0');
+      } else if (mode === 'UPI') {
+        setConfirmCashRupees('0');
+        setConfirmUpiRupees(paiseToRupeesInput(confirmNetSoldPaise));
+      } else {
+        setConfirmCashRupees(paiseToRupeesInput(confirmNetSoldPaise));
+        setConfirmUpiRupees('0');
+      }
+    } else if (mode === 'CASH') {
+      setConfirmUpiRupees('0');
+    } else if (mode === 'UPI') {
+      setConfirmCashRupees('0');
+    }
+  };
+
+  const addConfirmDueRow = () => {
+    setConfirmDueRows((prev) => [
+      ...prev,
+      { row_id: crypto.randomUUID(), customer_name: '', customer_phone: '', due_amount_rupees: '' },
+    ]);
+  };
+
+  const updateConfirmDueRow = (
+    rowId: string,
+    patch: Partial<Pick<ConfirmDueRowDraft, 'customer_name' | 'customer_phone' | 'due_amount_rupees'>>
+  ) => {
+    setConfirmDueRows((prev) => prev.map((r) => (r.row_id === rowId ? { ...r, ...patch } : r)));
+  };
+
+  const removeConfirmDueRow = (rowId: string) => {
+    setConfirmDueRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.row_id !== rowId)));
+  };
+
+  const handleConfirmLoadedInvoiceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmModalSale) return;
+    if (confirmIsOverCollected) {
+      onToast({ type: 'error', message: 'Collected amount cannot exceed Load Amount minus Returned Value.' });
+      return;
+    }
+    if (confirmDueAmountPaise > 0) {
+      if (!confirmDueRowsHaveDetails) {
+        onToast({
+          type: 'error',
+          message: 'Each due row must have a Customer Name and a Due Amount greater than ₹0.00.',
+        });
+        return;
+      }
+      if (!confirmDueSumMatches) {
+        onToast({
+          type: 'error',
+          message: 'Sum of Due Amounts entered must match the calculated Due Amount.',
+        });
+        return;
+      }
+    }
+    setConfirmingInvoice(true);
+    try {
+      const payload = {
+        sale_id: confirmModalSale.id,
+        return_items: confirmReturnLines.map((l) => ({
+          sale_item_id: l.sale_item_id,
+          return_paid_qty: l.return_paid_qty,
+          return_paid_bottles: l.return_paid_bottles,
+          return_free_qty: l.return_free_qty,
+          return_free_bottles: l.return_free_bottles,
+        })),
+        payment_method: confirmPayMode,
+        paid_cash_paise: confirmCollectedCashPaise,
+        paid_upi_paise: confirmCollectedUpiPaise,
+        due_entries:
+          confirmDueAmountPaise > 0
+            ? confirmDueRows.map((r) => ({
+                customer_name: r.customer_name.trim(),
+                customer_phone: r.customer_phone.trim(),
+                due_amount_paise: Math.max(0, rupeesToPaise(r.due_amount_rupees)),
+              }))
+            : [],
+      };
+      const updated = confirmIsUpdateMode
+        ? await databaseService.updateConfirmedInvoiceReturns(payload)
+        : await databaseService.confirmLoadedInvoice(payload);
+      onToast({
+        type: 'success',
+        message: `${confirmIsUpdateMode ? 'Updated' : 'Confirmed'} invoice ${updated.invoice_no}. Net Total: ${formatINR(updated.total_revenue_paise)}.`,
+      });
+      setConfirmModalSale(null);
+      await loadData();
+    } catch (err) {
+      onToast({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to save invoice',
+      });
+    } finally {
+      setConfirmingInvoice(false);
+    }
+  };
+
+  const openDueCollectionModal = (
+    sale: Sale,
+    dueEntry: NonNullable<Sale['due_entries']>[number] | null
+  ) => {
+    const pay = getSalePaymentSummary(sale);
+    const remainingPaise = dueEntry
+      ? Math.max(0, dueEntry.due_amount_paise - dueEntry.paid_amount_paise)
+      : pay.due;
+    if (remainingPaise <= 0) return;
+    setDueModalTarget({
+      sale,
+      dueId: dueEntry ? dueEntry.id : null,
+      customerName: dueEntry ? dueEntry.customer_name : sale.customer_name_snapshot,
+      customerPhone: dueEntry ? dueEntry.customer_phone : sale.customer_phone_snapshot ?? '',
+      remainingPaise,
+    });
+    setDueCollectRupees(paiseToRupeesInput(remainingPaise));
+    setDueCollectDate(new Date().toISOString().slice(0, 10));
+  };
+
+  const dueCollectPaise = Math.max(0, rupeesToPaise(dueCollectRupees));
+
+  const handleDueCollectionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dueModalTarget) return;
+    if (dueCollectPaise <= 0) {
+      onToast({ type: 'error', message: 'Enter an amount greater than ₹0.00.' });
+      return;
+    }
+    if (dueCollectPaise > dueModalTarget.remainingPaise) {
+      onToast({
+        type: 'error',
+        message: `Collected amount cannot exceed remaining due (${formatINR(dueModalTarget.remainingPaise)}).`,
+      });
+      return;
+    }
+    setSavingDueCollect(true);
+    try {
+      const updated = await databaseService.recordDueCollection({
+        sale_id: dueModalTarget.sale.id,
+        due_id: dueModalTarget.dueId,
+        collected_paise: dueCollectPaise,
+        collected_date: dueCollectDate || new Date().toISOString().slice(0, 10),
+      });
+      const remAfter = dueModalTarget.remainingPaise - dueCollectPaise;
+      onToast({
+        type: 'success',
+        message:
+          remAfter === 0
+            ? `Marked ${dueModalTarget.customerName}'s due on ${updated.invoice_no} as collected.`
+            : `Recorded ${formatINR(dueCollectPaise)} collection for ${dueModalTarget.customerName}. Remaining due: ${formatINR(remAfter)}.`,
+      });
+      setDueModalTarget(null);
+      await loadData();
+    } catch (err) {
+      onToast({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to record due collection',
+      });
+    } finally {
+      setSavingDueCollect(false);
+    }
+  };
 
   return (
     <div>
@@ -836,8 +993,8 @@ export function SalesPage({
                     <th className="px-4 py-3">Customer / Retailer</th>
                     <th className="px-4 py-3 text-right">Net Total</th>
                     <th className="px-4 py-3">Payment (Cash / UPI / Due)</th>
-                    <th className="px-4 py-3 text-right">Gross Profit</th>
-                    <th className="px-4 py-3">Mode</th>
+                    <th className="px-4 py-3">Due</th>
+                    <th className="px-4 py-3">Return Items</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -845,8 +1002,21 @@ export function SalesPage({
                   {sales.map((s) => {
                     const pay = getSalePaymentSummary(s);
                     const retAmt = Number(s.returned_amount_paise ?? 0);
+                    const latestReturnDate = latestReturnDateBySaleId.get(s.id) ?? null;
+                    const hasRecordedReturn =
+                      (s.items ?? []).some((it) => Number(it.returned_bottles ?? 0) > 0) ||
+                      retAmt > 0 ||
+                      latestReturnDate !== null;
+                    const returnUpdatedDate =
+                      latestReturnDate ||
+                      (s as Sale & { updated_at?: string }).updated_at ||
+                      s.sale_date;
                     return (
-                      <tr key={s.id} className="hover:bg-[#F4F6F8]/50">
+                      <tr
+                        key={s.id}
+                        onClick={() => openInvoiceDrawer(s)}
+                        className="hover:bg-[#F4F6F8]/50 cursor-pointer"
+                      >
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-[#172033] whitespace-nowrap">
                           {s.invoice_no}
                         </td>
@@ -859,44 +1029,136 @@ export function SalesPage({
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-col gap-1">
-                            <div className="flex items-center gap-1.5">
-                              <StatusTag
-                                status={pay.status === 'PAID' ? 'success' : pay.status === 'PARTIAL' ? 'warning' : 'danger'}
-                                label={
-                                  pay.status === 'PAID'
-                                    ? `Paid · ${formatPaymentMethodLabel(pay.method)}`
-                                    : pay.status === 'PARTIAL'
-                                      ? 'Partial'
-                                      : 'Unpaid (Credit)'
-                                }
-                              />
+                          {pay.status === 'LOADED' ? (
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5">
+                                <StatusTag status="info" label="Vehicle Loaded" />
+                              </div>
+                              <div className="text-[11px] font-mono font-medium text-[#1D4ED8] tabular-nums whitespace-nowrap">
+                                Loaded Stock Amount: {formatINR(s.subtotal_paise)}
+                              </div>
                             </div>
-                            <div className="text-[11px] font-mono text-[#667085] tabular-nums whitespace-nowrap">
-                              {pay.cash > 0 && <span>Cash {formatINR(pay.cash)}</span>}
-                              {pay.cash > 0 && pay.upi > 0 && <span> · </span>}
-                              {pay.upi > 0 && <span>UPI {formatINR(pay.upi)}</span>}
-                              {pay.due > 0 && (
-                                <span className={pay.paid > 0 ? 'ml-1.5 text-[#B42318] font-medium' : 'text-[#B42318] font-medium'}>
-                                  {pay.paid > 0 ? `· Due ${formatINR(pay.due)}` : `Due ${formatINR(pay.due)}`}
-                                </span>
-                              )}
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5">
+                                <StatusTag
+                                  status={pay.status === 'PAID' ? 'success' : pay.status === 'PARTIAL' ? 'warning' : 'danger'}
+                                  label={
+                                    pay.status === 'PAID'
+                                      ? `Paid · ${formatPaymentMethodLabel(pay.method)}`
+                                      : pay.status === 'PARTIAL'
+                                        ? 'Partial'
+                                        : 'Unpaid (Credit)'
+                                  }
+                                />
+                              </div>
+                              <div className="text-[11px] font-mono text-[#667085] tabular-nums whitespace-nowrap">
+                                {pay.cash > 0 && <span>Cash {formatINR(pay.cash)}</span>}
+                                {pay.cash > 0 && pay.upi > 0 && <span> · </span>}
+                                {pay.upi > 0 && <span>UPI {formatINR(pay.upi)}</span>}
+                                {pay.due > 0 && (
+                                  <span className={pay.paid > 0 ? 'ml-1.5 text-[#B42318] font-medium' : 'text-[#B42318] font-medium'}>
+                                    {pay.paid > 0 ? `· Due ${formatINR(pay.due)}` : `Due ${formatINR(pay.due)}`}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs text-[#166534] tabular-nums whitespace-nowrap">
-                          {formatINR(s.total_revenue_paise - s.cogs_paise)}
+                          )}
                         </td>
                         <td className="px-4 py-3">
-                          <StatusTag
-                            status={s.status === 'COMPLETED' ? 'success' : s.status === 'REPORTING_ONLY' ? 'info' : 'danger'}
-                            label={s.status === 'COMPLETED' ? 'Stock Deducted' : s.status === 'REPORTING_ONLY' ? 'Reporting Only' : 'Cancelled'}
-                          />
+                          {pay.status === 'LOADED' ? (
+                            <span className="text-xs text-[#98A2B3]">—</span>
+                          ) : s.due_entries && s.due_entries.length > 0 ? (
+                            <div className="flex flex-col gap-1.5">
+                              {s.due_entries.map((d) => {
+                                const rem = Math.max(0, d.due_amount_paise - d.paid_amount_paise);
+                                if (rem === 0) {
+                                  return (
+                                    <div key={d.id} className="text-xs font-medium text-[#166534] whitespace-nowrap">
+                                      {d.customer_name} · Collected on {formatDateShort(d.collected_date || s.sale_date)}
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div key={d.id} className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium text-[#B42318] whitespace-nowrap">
+                                      {d.paid_amount_paise > 0
+                                        ? `Due ${formatINR(rem)} remaining — ${d.customer_name}`
+                                        : `${d.customer_name} · ${formatINR(rem)}`}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openDueCollectionModal(s, d);
+                                      }}
+                                      className="inline-flex h-6 items-center rounded border border-[#D9DEE7] bg-white px-2 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] shrink-0"
+                                    >
+                                      Update
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : pay.due > 0 ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-[#B42318] whitespace-nowrap">
+                                {s.customer_name_snapshot} · {formatINR(pay.due)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openDueCollectionModal(s, null);
+                                }}
+                                className="inline-flex h-6 items-center rounded border border-[#D9DEE7] bg-white px-2 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] shrink-0"
+                              >
+                                Update
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[#98A2B3]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {pay.status === 'LOADED' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openConfirmInvoiceModal(s);
+                              }}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1D4ED8] px-3 text-xs font-medium text-white hover:bg-[#2563EB]"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>Confirm</span>
+                            </button>
+                          ) : s.status === 'CANCELLED' ? (
+                            <span className="text-xs text-[#98A2B3]">—</span>
+                          ) : hasRecordedReturn ? (
+                            <span className="text-xs font-medium text-[#166534]">
+                              Updated on {formatDateShort(returnUpdatedDate)}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openConfirmInvoiceModal(s);
+                              }}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#D9DEE7] bg-white px-3 text-xs font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
+                            >
+                              <span>Update</span>
+                            </button>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => openInvoiceDrawer(s)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openInvoiceDrawer(s);
+                            }}
                             className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#D9DEE7] px-2.5 text-xs font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -971,7 +1233,7 @@ export function SalesPage({
       <DetailDrawer
         open={createOpen}
         title="Create Customer Sale"
-        subtitle="Record paid/free quantities and whether customer paid by Cash, UPI, Split, or Unpaid Credit."
+        subtitle="Select customer and stock quantities to load onto the vehicle from godown."
         onClose={() => setCreateOpen(false)}
         widthClass="max-w-2xl"
         footer={
@@ -989,7 +1251,7 @@ export function SalesPage({
               onClick={() => setConfirmOpen(true)}
               className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
             >
-              Review & Submit Sale
+              Load
             </button>
           </>
         }
@@ -1203,130 +1465,6 @@ export function SalesPage({
             </div>
           </div>
 
-          {/* Payment Collection Mode */}
-          <div className="rounded-xl border border-[#D9DEE7] bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#172033]">Payment Collection</span>
-              <span className="text-xs text-[#667085] font-mono tabular-nums">
-                Invoice Total: {formatINR(totalRevenuePaise)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {(['CASH', 'UPI', 'CASH_AND_UPI', 'UNPAID'] as PaymentMethod[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => handleCreatePayModeChange(mode)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors ${
-                    payMode === mode
-                      ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                      : 'border-[#D9DEE7] bg-white text-[#3D4A63] hover:bg-[#F4F6F8]'
-                  }`}
-                >
-                  {mode === 'CASH' && <Banknote className="h-3.5 w-3.5" />}
-                  {mode === 'UPI' && <Smartphone className="h-3.5 w-3.5" />}
-                  <span>
-                    {mode === 'CASH'
-                      ? 'Cash'
-                      : mode === 'UPI'
-                        ? 'UPI'
-                        : mode === 'CASH_AND_UPI'
-                          ? 'Cash + UPI'
-                          : 'Unpaid / Due'}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            {payMode === 'CASH' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-[11px] text-[#667085] mb-1">Cash Received (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={payAmountCustom ? payCashRupees : paiseToRupeesInput(totalRevenuePaise)}
-                    onChange={(e) => {
-                      setPayAmountCustom(true);
-                      setPayCashRupees(e.target.value);
-                    }}
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div className="flex items-end pb-2 text-xs text-[#667085] font-mono tabular-nums">
-                  {createPayBreakdown.duePaise > 0
-                    ? `Remaining Unpaid Due: ${formatINR(createPayBreakdown.duePaise)}`
-                    : 'Settled in full via Cash'}
-                </div>
-              </div>
-            )}
-
-            {payMode === 'UPI' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-[11px] text-[#667085] mb-1">UPI Received (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={payAmountCustom ? payUpiRupees : paiseToRupeesInput(totalRevenuePaise)}
-                    onChange={(e) => {
-                      setPayAmountCustom(true);
-                      setPayUpiRupees(e.target.value);
-                    }}
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div className="flex items-end pb-2 text-xs text-[#667085] font-mono tabular-nums">
-                  {createPayBreakdown.duePaise > 0
-                    ? `Remaining Unpaid Due: ${formatINR(createPayBreakdown.duePaise)}`
-                    : 'Settled in full via UPI'}
-                </div>
-              </div>
-            )}
-
-            {payMode === 'CASH_AND_UPI' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-[11px] text-[#667085] mb-1">Cash Paid (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={payCashRupees}
-                    onChange={(e) => {
-                      setPayAmountCustom(true);
-                      setPayCashRupees(e.target.value);
-                    }}
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#667085] mb-1">UPI Paid (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={payUpiRupees}
-                    onChange={(e) => {
-                      setPayAmountCustom(true);
-                      setPayUpiRupees(e.target.value);
-                    }}
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-            )}
-
-            {payMode === 'UNPAID' && (
-              <div className="rounded-lg border border-[#FECACA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
-                Customer has not paid yet. Full {formatINR(totalRevenuePaise)} will be recorded as Unpaid / Credit Due.
-              </div>
-            )}
-          </div>
-
           <div className="rounded-xl border border-[#D9DEE7] bg-[#F4F6F8] p-4 space-y-1.5 text-xs">
             <div className="flex justify-between text-[#3D4A63]">
               <span>Paid Subtotal</span>
@@ -1350,13 +1488,6 @@ export function SalesPage({
               <span>Invoice Net Total</span>
               <span className="font-mono tabular-nums">{formatINR(totalRevenuePaise)}</span>
             </div>
-            <div className="flex justify-between text-[#3D4A63] font-mono tabular-nums">
-              <span>Collected Now ({formatPaymentMethodLabel(payMode)})</span>
-              <span>
-                Cash {formatINR(createPayBreakdown.cashPaise)} · UPI {formatINR(createPayBreakdown.upiPaise)}
-                {createPayBreakdown.duePaise > 0 ? ` · Due ${formatINR(createPayBreakdown.duePaise)}` : ''}
-              </span>
-            </div>
             <div className="text-[#667085]">
               Total stock outflow: {totalOutflowSummary} bottles (includes paid + free scheme items).
             </div>
@@ -1366,486 +1497,906 @@ export function SalesPage({
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Confirm Sale Transaction"
-        description={`This sale will record ${formatINR(totalRevenuePaise)} (${formatPaymentMethodLabel(payMode)}${createPayBreakdown.duePaise > 0 ? `, ${formatINR(createPayBreakdown.duePaise)} Due` : ''}) and remove ${totalOutflowSummary} total bottles from godown stock.`}
-        confirmLabel={submitting ? 'Submitting…' : 'Confirm & Record Sale'}
+        title="Confirm Load"
+        description={`This will load ${totalOutflowSummary} total bottles onto the vehicle for ${selectedCustomerLabel}.`}
+        confirmLabel={submitting ? 'Loading…' : 'Confirm & Load'}
         disabled={submitting}
         onConfirm={handleConfirmSale}
         onCancel={() => setConfirmOpen(false)}
       />
 
-      {/* Invoice Detail Drawer (Focus Mode Target) */}
+      {/* Confirm Loaded Invoice Modal */}
+      {confirmModalSale && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Invoice"
+        >
+          <div
+            className="fixed inset-0 bg-[#172033]/40"
+            onClick={() => {
+              if (!confirmingInvoice) setConfirmModalSale(null);
+            }}
+          />
+          <form
+            onSubmit={handleConfirmLoadedInvoiceSubmit}
+            className="relative z-10 flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#D9DEE7] bg-white shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#D9DEE7] px-6 py-4">
+              <div>
+                <h2 className="text-lg font-semibold text-[#172033]">
+                  {confirmIsUpdateMode ? 'Update Returns & Invoice' : 'Confirm Invoice'}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#667085]">
+                  {confirmModalSale.invoice_no} · {confirmModalSale.customer_name_snapshot} ·{' '}
+                  {formatDateShort(confirmModalSale.sale_date)}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={confirmingInvoice}
+                onClick={() => setConfirmModalSale(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-2 text-[#667085] hover:bg-[#F4F6F8] hover:text-[#172033]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+              {/* Section 1: Returned Products */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[#3D4A63]">
+                  1. Returned Products
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-[#D9DEE7]">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8] font-semibold text-[#667085]">
+                        <th className="px-3 py-2.5">Product Name</th>
+                        <th className="px-3 py-2.5">Unit</th>
+                        <th className="px-3 py-2.5">Return Qty</th>
+                        <th className="px-3 py-2.5">Free Unit</th>
+                        <th className="px-3 py-2.5">Free Qty</th>
+                        <th className="px-3 py-2.5 text-right">Price (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#D9DEE7]/70">
+                      {confirmReturnLines.map((line) => (
+                        <tr key={line.sale_item_id}>
+                          <td className="px-3 py-2.5 font-medium text-[#172033]">
+                            {line.product_name}
+                          </td>
+                          <td className="px-3 py-2.5 text-[#3D4A63] whitespace-nowrap">
+                            {line.paid_unit === 'CASE' ? 'Case' : 'Bottle'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={line.max_paid_qty}
+                                  disabled={line.max_paid_bottles === 0}
+                                  value={line.return_paid_qty}
+                                  onChange={(e) =>
+                                    updateConfirmReturnLine(line.sale_item_id, {
+                                      return_paid_qty: parseInt(e.target.value, 10) || 0,
+                                    })
+                                  }
+                                  className="h-9 w-16 rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums disabled:bg-[#F4F6F8] disabled:text-[#98A2B3]"
+                                />
+                                <span className="text-[11px] text-[#667085] whitespace-nowrap">
+                                  / {line.max_paid_qty}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[11px] font-medium text-[#667085] whitespace-nowrap">
+                                  + Bottles
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={Math.max(
+                                    0,
+                                    line.max_paid_bottles -
+                                      line.return_paid_qty *
+                                        (line.paid_unit === 'CASE' ? line.bottles_per_case : 1)
+                                  )}
+                                  disabled={line.max_paid_bottles === 0}
+                                  aria-label={`Loose bottles returned for ${line.product_name}`}
+                                  value={line.return_paid_bottles}
+                                  onChange={(e) =>
+                                    updateConfirmReturnLine(line.sale_item_id, {
+                                      return_paid_bottles: parseInt(e.target.value, 10) || 0,
+                                    })
+                                  }
+                                  className="h-9 w-16 rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums disabled:bg-[#F4F6F8] disabled:text-[#98A2B3]"
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-[#3D4A63] whitespace-nowrap">
+                            {line.max_free_qty > 0
+                              ? line.free_unit === 'CASE'
+                                ? 'Case'
+                                : 'Bottle'
+                              : '—'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={line.max_free_qty}
+                                  disabled={line.max_free_bottles === 0}
+                                  value={line.return_free_qty}
+                                  onChange={(e) =>
+                                    updateConfirmReturnLine(line.sale_item_id, {
+                                      return_free_qty: parseInt(e.target.value, 10) || 0,
+                                    })
+                                  }
+                                  className="h-9 w-16 rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums disabled:bg-[#F4F6F8] disabled:text-[#98A2B3]"
+                                />
+                                <span className="text-[11px] text-[#667085] whitespace-nowrap">
+                                  / {line.max_free_qty}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[11px] font-medium text-[#667085] whitespace-nowrap">
+                                  + Bottles
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={Math.max(
+                                    0,
+                                    line.max_free_bottles -
+                                      line.return_free_qty *
+                                        (line.free_unit === 'CASE' ? line.bottles_per_case : 1)
+                                  )}
+                                  disabled={line.max_free_bottles === 0}
+                                  aria-label={`Loose free bottles returned for ${line.product_name}`}
+                                  value={line.return_free_bottles}
+                                  onChange={(e) =>
+                                    updateConfirmReturnLine(line.sale_item_id, {
+                                      return_free_bottles: parseInt(e.target.value, 10) || 0,
+                                    })
+                                  }
+                                  className="h-9 w-16 rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums disabled:bg-[#F4F6F8] disabled:text-[#98A2B3]"
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#172033] whitespace-nowrap">
+                            {formatINR(line.unit_price_paise)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="flex items-center justify-between border-t border-[#D9DEE7] bg-[#F4F6F8]/70 px-4 py-2.5 text-xs">
+                    <span className="font-semibold text-[#3D4A63]">Total Returned Value</span>
+                    <span className="font-mono text-sm font-semibold text-[#B45309] tabular-nums">
+                      {formatINR(confirmReturnedValuePaise)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Payment Collection */}
+              <div className="space-y-3 rounded-xl border border-[#D9DEE7] bg-white p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[#3D4A63]">
+                  2. Payment Collection
+                </h3>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmPayModeChange('CASH')}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      confirmPayMode === 'CASH'
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                        : 'border-[#D9DEE7] text-[#3D4A63] hover:bg-[#F4F6F8]'
+                    }`}
+                  >
+                    <Banknote className="h-3.5 w-3.5" />
+                    <span>Cash</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmPayModeChange('UPI')}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      confirmPayMode === 'UPI'
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                        : 'border-[#D9DEE7] text-[#3D4A63] hover:bg-[#F4F6F8]'
+                    }`}
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>UPI</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmPayModeChange('CASH_AND_UPI')}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      confirmPayMode === 'CASH_AND_UPI'
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                        : 'border-[#D9DEE7] text-[#3D4A63] hover:bg-[#F4F6F8]'
+                    }`}
+                  >
+                    <span>Cash + UPI</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(confirmPayMode === 'CASH' || confirmPayMode === 'CASH_AND_UPI') && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#667085] mb-1">
+                        Cash Received (₹)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={confirmCashRupees}
+                        onChange={(e) => {
+                          setConfirmPayTouched(true);
+                          setConfirmCashRupees(e.target.value);
+                        }}
+                        className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                  )}
+                  {(confirmPayMode === 'UPI' || confirmPayMode === 'CASH_AND_UPI') && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#667085] mb-1">
+                        UPI Received (₹)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={confirmUpiRupees}
+                        onChange={(e) => {
+                          setConfirmPayTouched(true);
+                          setConfirmUpiRupees(e.target.value);
+                        }}
+                        className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 3: Settlement Calculation */}
+              <div className="space-y-3 rounded-xl border border-[#D9DEE7] bg-[#F4F6F8] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[#3D4A63]">
+                    3. Settlement Calculation
+                  </h3>
+                  {confirmIsBalanced ? (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-xs font-medium text-[#166534]">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Balanced (Due = ₹0.00)</span>
+                    </span>
+                  ) : confirmIsOverCollected ? (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#FECACA] bg-[#FEF3F2] px-2.5 py-0.5 text-xs font-medium text-[#B42318]">
+                      <span>Collected amount exceeds net sold value</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-medium text-[#92400E]">
+                      <span>Pending Due: {formatINR(confirmDueAmountPaise)}</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Load Amount</span>
+                    <span className="font-mono tabular-nums">{formatINR(confirmLoadAmountPaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Returned Value</span>
+                    <span className="font-mono tabular-nums text-[#B45309]">
+                      -{formatINR(confirmReturnedValuePaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Collected Amount</span>
+                    <span className="font-mono tabular-nums text-[#166534]">
+                      {formatINR(confirmCollectedAmountPaise)}
+                    </span>
+                  </div>
+                </div>
+
+                {confirmDueAmountPaise > 0 && (
+                  <div className="space-y-2.5 rounded-xl border border-[#FDE68A] bg-white p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#172033]">Due</span>
+                      <button
+                        type="button"
+                        onClick={addConfirmDueRow}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add Customer</span>
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-lg border border-[#D9DEE7]">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8] font-semibold text-[#667085]">
+                            <th className="px-2.5 py-2">Customer Name</th>
+                            <th className="px-2.5 py-2">Customer Mobile Number</th>
+                            <th className="px-2.5 py-2">Due Amount (₹)</th>
+                            <th className="px-2 py-2 w-9" aria-label="Remove row" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#D9DEE7]/70">
+                          {confirmDueRows.map((row) => (
+                            <tr key={row.row_id}>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="text"
+                                  value={row.customer_name}
+                                  onChange={(e) =>
+                                    updateConfirmDueRow(row.row_id, { customer_name: e.target.value })
+                                  }
+                                  placeholder="Customer / retailer name"
+                                  className="h-9 w-full min-w-[140px] rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs"
+                                />
+                              </td>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="tel"
+                                  value={row.customer_phone}
+                                  onChange={(e) =>
+                                    updateConfirmDueRow(row.row_id, { customer_phone: e.target.value })
+                                  }
+                                  placeholder="Mobile number"
+                                  className="h-9 w-full min-w-[120px] rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs font-mono"
+                                />
+                              </td>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min={0}
+                                  value={row.due_amount_rupees}
+                                  onChange={(e) =>
+                                    updateConfirmDueRow(row.row_id, { due_amount_rupees: e.target.value })
+                                  }
+                                  placeholder="0.00"
+                                  className="h-9 w-full min-w-[100px] rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs font-mono tabular-nums"
+                                />
+                              </td>
+                              <td className="px-2 py-2 text-right">
+                                <button
+                                  type="button"
+                                  disabled={confirmDueRows.length <= 1}
+                                  onClick={() => removeConfirmDueRow(row.row_id)}
+                                  aria-label="Remove customer due row"
+                                  className="rounded-md p-1.5 text-[#667085] hover:bg-[#FEF3F2] hover:text-[#B42318] disabled:opacity-30"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D9DEE7] bg-[#F4F6F8]/70 px-3 py-2 text-xs">
+                        <span className="font-medium text-[#3D4A63]">Sum of Due Amounts Entered</span>
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            confirmDueSumMatches ? 'text-[#166534]' : 'text-[#B42318]'
+                          }`}
+                        >
+                          {formatINR(confirmEnteredDueSumPaise)} / {formatINR(confirmDueAmountPaise)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {!confirmDueSumMatches ? (
+                      <div className="rounded-lg border border-[#FECACA] bg-[#FEF3F2] px-3 py-2 text-xs font-medium text-[#B42318]">
+                        Sum of Due Amounts ({formatINR(confirmEnteredDueSumPaise)}) must equal the calculated Due Amount ({formatINR(confirmDueAmountPaise)}). Difference: {formatINR(Math.abs(confirmDueAmountPaise - confirmEnteredDueSumPaise))}.
+                      </div>
+                    ) : !confirmDueRowsHaveDetails ? (
+                      <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">
+                        Enter a Customer Name and positive Due Amount for every row above before confirming.
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+
+                <div className="space-y-1.5 border-t border-[#D9DEE7] pt-3 text-xs">
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Load Amount</span>
+                    <span className="font-mono tabular-nums">{formatINR(confirmLoadAmountPaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Returned Value</span>
+                    <span className="font-mono tabular-nums">-{formatINR(confirmReturnedValuePaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#3D4A63]">
+                    <span>Due Amount</span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        confirmDueAmountPaise > 0 ? 'text-[#B42318]' : 'text-[#166534]'
+                      }`}
+                    >
+                      {formatINR(confirmDueAmountPaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-[#D9DEE7] pt-2 text-sm font-semibold text-[#172033]">
+                    <span>Total</span>
+                    <span className="font-mono tabular-nums">{formatINR(confirmNetSoldPaise)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-[#D9DEE7] bg-[#F4F6F8]/60 px-6 py-4">
+              <button
+                type="button"
+                disabled={confirmingInvoice}
+                onClick={() => setConfirmModalSale(null)}
+                className="h-10 rounded-lg border border-[#D9DEE7] bg-white px-4 text-sm font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  confirmingInvoice ||
+                  confirmIsOverCollected ||
+                  !confirmDueValid
+                }
+                className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
+              >
+                {confirmingInvoice
+                  ? confirmIsUpdateMode
+                    ? 'Updating…'
+                    : 'Confirming…'
+                  : confirmIsUpdateMode
+                    ? 'Update Invoice'
+                    : 'Confirm Invoice'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Per-Customer Due Collection Modal */}
+      {dueModalTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Update Due Collection"
+        >
+          <div
+            className="fixed inset-0 bg-[#172033]/40"
+            onClick={() => {
+              if (!savingDueCollect) setDueModalTarget(null);
+            }}
+          />
+          <form
+            onSubmit={handleDueCollectionSubmit}
+            className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[#D9DEE7] bg-white shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#D9DEE7] px-6 py-4">
+              <div>
+                <h2 className="text-lg font-semibold text-[#172033]">Update Due Collection</h2>
+                <p className="mt-0.5 text-xs text-[#667085]">
+                  {dueModalTarget.sale.invoice_no} · {dueModalTarget.customerName}
+                  {dueModalTarget.customerPhone ? ` (${dueModalTarget.customerPhone})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingDueCollect}
+                onClick={() => setDueModalTarget(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-2 text-[#667085] hover:bg-[#F4F6F8] hover:text-[#172033]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-4">
+              <div className="flex items-center justify-between rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs">
+                <span className="font-medium text-[#92400E]">Current Remaining Due</span>
+                <span className="font-mono text-sm font-semibold text-[#B42318] tabular-nums">
+                  {formatINR(dueModalTarget.remainingPaise)}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#3D4A63] mb-1">
+                  Amount Collected (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  max={dueModalTarget.remainingPaise / 100}
+                  required
+                  value={dueCollectRupees}
+                  onChange={(e) => setDueCollectRupees(e.target.value)}
+                  className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm font-mono tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#3D4A63] mb-1">
+                  Collection Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={dueCollectDate}
+                  onChange={(e) => setDueCollectDate(e.target.value)}
+                  className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
+                />
+              </div>
+
+              {dueCollectPaise > 0 && dueCollectPaise <= dueModalTarget.remainingPaise && (
+                <div className="rounded-lg border border-[#D9DEE7] bg-[#F4F6F8] px-3.5 py-2.5 text-xs flex items-center justify-between">
+                  <span className="text-[#3D4A63]">After Collection</span>
+                  {dueModalTarget.remainingPaise - dueCollectPaise === 0 ? (
+                    <span className="font-medium text-[#166534]">
+                      Collected on {formatDateShort(dueCollectDate)}
+                    </span>
+                  ) : (
+                    <span className="font-mono font-semibold text-[#B42318] tabular-nums">
+                      Due {formatINR(dueModalTarget.remainingPaise - dueCollectPaise)} remaining
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-[#D9DEE7] bg-[#F4F6F8]/60 px-6 py-4">
+              <button
+                type="button"
+                disabled={savingDueCollect}
+                onClick={() => setDueModalTarget(null)}
+                className="h-10 rounded-lg border border-[#D9DEE7] bg-white px-4 text-sm font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  savingDueCollect ||
+                  dueCollectPaise <= 0 ||
+                  dueCollectPaise > dueModalTarget.remainingPaise
+                }
+                className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
+              >
+                {savingDueCollect ? 'Saving…' : 'Save Collection'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Invoice Detail Modal (Read-Only Summary) */}
       <DetailDrawer
         open={!!viewing}
         title={viewing ? `Invoice ${viewing.invoice_no}` : ''}
-        subtitle={viewing ? `${viewing.customer_name_snapshot} · ${formatDateShort(viewing.sale_date)}` : ''}
+        subtitle={
+          viewing
+            ? `${viewing.customer_name_snapshot}${viewing.customer_phone_snapshot ? ` (${viewing.customer_phone_snapshot})` : ''} · ${formatDateShort(viewing.sale_date)}`
+            : ''
+        }
         onClose={() => setViewing(null)}
         widthClass="max-w-xl"
         footer={
-          <div className="flex w-full items-center justify-between gap-2">
-            {viewing && viewing.status !== 'CANCELLED' ? (
-              <button
-                type="button"
-                onClick={() => openInvoiceReturnForm()}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D9DEE7] bg-white px-3.5 text-sm font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
-              >
-                <RotateCcw className="h-4 w-4" />
-                <span>Return Stock to Godown</span>
-              </button>
-            ) : (
-              <span />
-            )}
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D9DEE7] bg-white px-4 text-sm font-medium text-[#172033] hover:bg-[#F4F6F8]"
-            >
-              <Printer className="h-4 w-4" />
-              <span>Print Invoice</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D9DEE7] bg-white px-4 text-sm font-medium text-[#172033] hover:bg-[#F4F6F8]"
+          >
+            <Printer className="h-4 w-4" />
+            <span>Print Invoice</span>
+          </button>
         }
       >
-        {viewing && viewingPaySummary && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D9DEE7] pb-3">
-              <div className="flex items-center gap-2">
-                <StatusTag
-                  status={viewing.status === 'COMPLETED' ? 'success' : viewing.status === 'REPORTING_ONLY' ? 'info' : 'danger'}
-                  label={
-                    viewing.status === 'COMPLETED'
-                      ? 'Stock Deducted'
-                      : viewing.status === 'REPORTING_ONLY'
-                        ? 'Historical Reporting-Only'
-                        : 'Cancelled'
-                  }
-                />
-                <StatusTag
-                  status={
-                    viewingPaySummary.status === 'PAID'
-                      ? 'success'
-                      : viewingPaySummary.status === 'PARTIAL'
-                        ? 'warning'
-                        : 'danger'
-                  }
-                  label={
-                    viewingPaySummary.status === 'PAID'
-                      ? `Paid (${formatPaymentMethodLabel(viewingPaySummary.method)})`
-                      : viewingPaySummary.status === 'PARTIAL'
-                        ? 'Partially Paid'
-                        : 'Unpaid / Credit'
-                  }
-                />
-              </div>
-              <span className="font-mono text-lg font-semibold text-[#172033] tabular-nums">
-                {formatINR(viewing.total_revenue_paise)}
-              </span>
-            </div>
+        {viewing && viewingPaySummary && (() => {
+          const returnedAmountPaise = Number(viewing.returned_amount_paise ?? 0);
+          const totalLoadAmountPaise = Math.max(
+            0,
+            Number(viewing.total_revenue_paise ?? 0) + returnedAmountPaise
+          );
+          const collectedAmountPaise = viewingPaySummary.paid;
+          const isLoadedPending = viewingPaySummary.status === 'LOADED';
+          const dueAmountPaise = isLoadedPending ? 0 : viewingPaySummary.due;
 
-            {/* Payment & Return Adjustment Card */}
-            <div className="rounded-xl border border-[#D9DEE7] bg-[#F4F6F8]/60 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#172033]">Payment Breakdown (Cash / UPI / Unpaid)</span>
-                {viewing.status !== 'CANCELLED' && !editPayOpen && (
-                  <button
-                    type="button"
-                    onClick={startEditPayment}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#D9DEE7] bg-white px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#EFF6FF]"
-                  >
-                    <Edit3 className="h-3 w-3" />
-                    <span>Update Payment</span>
-                  </button>
-                )}
-              </div>
-
-              {!editPayOpen ? (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-xs">
-                  <div className="rounded-lg border border-[#D9DEE7] bg-white px-3 py-2">
-                    <div className="text-[#667085]">Cash Paid</div>
-                    <div className="mt-0.5 font-mono text-sm font-semibold text-[#172033] tabular-nums">
-                      {formatINR(viewingPaySummary.cash)}
+          return (
+            <div className="space-y-5">
+              {/* 1. Header: Invoice #, Customer/Retailer, Date, Status Badges */}
+              <div className="rounded-xl border border-[#D9DEE7] bg-[#F4F6F8]/60 p-4 space-y-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+                  <div>
+                    <div className="text-[11px] text-[#667085]">Invoice #</div>
+                    <div className="mt-0.5 font-mono font-semibold text-[#172033]">
+                      {viewing.invoice_no}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#D9DEE7] bg-white px-3 py-2">
-                    <div className="text-[#667085]">UPI Paid</div>
-                    <div className="mt-0.5 font-mono text-sm font-semibold text-[#172033] tabular-nums">
-                      {formatINR(viewingPaySummary.upi)}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-[#D9DEE7] bg-white px-3 py-2 col-span-2 sm:col-span-1">
-                    <div className="text-[#667085]">Balance Due</div>
-                    <div
-                      className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
-                        viewingPaySummary.due > 0 ? 'text-[#B42318]' : 'text-[#166534]'
-                      }`}
-                    >
-                      {formatINR(viewingPaySummary.due)}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleSaveInvoicePayment} className="space-y-3 rounded-lg border border-[#D9DEE7] bg-white p-3">
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(['CASH', 'UPI', 'CASH_AND_UPI', 'UNPAID'] as PaymentMethod[]).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          setEditPayMode(mode);
-                          if (mode === 'CASH') {
-                            setEditPayAutoFull(true);
-                            setEditCashRupees(paiseToRupeesInput(viewing.total_revenue_paise));
-                            setEditUpiRupees('0');
-                          } else if (mode === 'UPI') {
-                            setEditPayAutoFull(true);
-                            setEditCashRupees('0');
-                            setEditUpiRupees(paiseToRupeesInput(viewing.total_revenue_paise));
-                          } else if (mode === 'UNPAID') {
-                            setEditPayAutoFull(false);
-                            setEditCashRupees('0');
-                            setEditUpiRupees('0');
-                          } else {
-                            setEditPayAutoFull(false);
-                          }
-                        }}
-                        className={`rounded-md border px-2 py-1.5 text-xs font-medium ${
-                          editPayMode === mode
-                            ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                            : 'border-[#D9DEE7] text-[#3D4A63] hover:bg-[#F4F6F8]'
-                        }`}
-                      >
-                        {mode === 'CASH' ? 'Cash' : mode === 'UPI' ? 'UPI' : mode === 'CASH_AND_UPI' ? 'Cash + UPI' : 'Unpaid'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {editPayMode !== 'UNPAID' && (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {(editPayMode === 'CASH' || editPayMode === 'CASH_AND_UPI') && (
-                        <div>
-                          <label className="block text-[11px] text-[#667085] mb-1">Cash Paid (₹)</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            value={editCashRupees}
-                            onChange={(e) => {
-                              setEditPayAutoFull(false);
-                              setEditCashRupees(e.target.value);
-                            }}
-                            className="h-9 w-full rounded-lg border border-[#D9DEE7] px-2.5 text-xs font-mono tabular-nums"
-                          />
-                        </div>
-                      )}
-                      {(editPayMode === 'UPI' || editPayMode === 'CASH_AND_UPI') && (
-                        <div>
-                          <label className="block text-[11px] text-[#667085] mb-1">UPI Paid (₹)</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            value={editUpiRupees}
-                            onChange={(e) => {
-                              setEditPayAutoFull(false);
-                              setEditUpiRupees(e.target.value);
-                            }}
-                            className="h-9 w-full rounded-lg border border-[#D9DEE7] px-2.5 text-xs font-mono tabular-nums"
-                          />
-                        </div>
+                  <div>
+                    <div className="text-[11px] text-[#667085]">Customer / Retailer</div>
+                    <div className="mt-0.5 font-medium text-[#172033]">
+                      {viewing.customer_name_snapshot}
+                      {viewing.customer_phone_snapshot && (
+                        <span className="block font-mono text-[11px] font-normal text-[#667085]">
+                          {viewing.customer_phone_snapshot}
+                        </span>
                       )}
                     </div>
-                  )}
-
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditPayOpen(false)}
-                      className="h-8 rounded-md border border-[#D9DEE7] px-3 text-xs font-medium text-[#3D4A63]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingPayment}
-                      className="inline-flex h-8 items-center gap-1 rounded-md bg-[#1D4ED8] px-3 text-xs font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>{savingPayment ? 'Saving…' : 'Save Payment'}</span>
-                    </button>
                   </div>
-                </form>
-              )}
-
-              {Number(viewing.returned_amount_paise ?? 0) > 0 && (
-                <div className="flex items-center justify-between rounded-lg border border-[#FDE68A] bg-[#FEFCE8] px-3 py-1.5 text-xs text-[#92400E]">
-                  <span>Total Returns Deducted from Invoice</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    -{formatINR(Number(viewing.returned_amount_paise ?? 0))}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Line Items Table */}
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#D9DEE7] text-[#667085]">
-                  <th className="py-2">Product</th>
-                  <th className="py-2 text-right">Billed Qty</th>
-                  <th className="py-2 text-right">Free</th>
-                  <th className="py-2 text-right">Net Amount</th>
-                  {viewing.status !== 'CANCELLED' && <th className="py-2 text-right">Return</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#D9DEE7]/60">
-                {(viewing.items ?? []).map((item) => {
-                  const returnedBtl = Number(item.returned_bottles ?? 0);
-                  const returnedAmt = Number(item.returned_amount_paise ?? 0);
-                  const bpc = Math.max(1, item.bottles_per_case ?? 24);
-                  const totalIssuedBtl = item.paid_bottles + item.free_bottles;
-                  const canReturnMore = totalIssuedBtl - returnedBtl > 0;
-                  const netLineAmt = Math.max(0, item.line_revenue_paise - returnedAmt);
-
-                  return (
-                    <tr key={item.id}>
-                      <td className="py-2.5 pr-2">
-                        <div className="font-medium text-[#172033]">{item.product_name}</div>
-                        {returnedBtl > 0 && (
-                          <div className="text-[11px] text-[#B45309]">
-                            Returned: {formatStockQty(returnedBtl, bpc)} (-{formatINR(returnedAmt)})
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        {item.paid_qty} {item.paid_unit}
-                      </td>
-                      <td className="py-2.5 text-right font-mono text-[#667085] tabular-nums whitespace-nowrap">
-                        {item.free_qty > 0 ? `${item.free_qty} ${item.free_unit}` : '—'}
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
-                        {formatINR(netLineAmt)}
-                      </td>
-                      {viewing.status !== 'CANCELLED' && (
-                        <td className="py-2.5 text-right whitespace-nowrap">
-                          {canReturnMore ? (
-                            <button
-                              type="button"
-                              onClick={() => openInvoiceReturnForm(item)}
-                              className="inline-flex items-center gap-1 rounded border border-[#D9DEE7] px-2 py-1 text-[11px] font-medium text-[#3D4A63] hover:bg-[#F4F6F8]"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              <span>Return</span>
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-[#667085]">Returned</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {/* Inline Invoice Return Form */}
-            {invReturnOpen && viewing.status !== 'CANCELLED' && (
-              <form
-                onSubmit={handleSubmitInvoiceReturn}
-                className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 p-4 space-y-3"
-              >
-                <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-xs font-semibold text-[#172033]">Return Cases / Bottles to Godown</div>
-                    <div className="text-[11px] text-[#667085]">
-                      Updates invoice total, restores godown stock, and subtracts from Cash / UPI paid or Due.
+                    <div className="text-[11px] text-[#667085]">Date</div>
+                    <div className="mt-0.5 font-medium text-[#172033]">
+                      {formatDateShort(viewing.sale_date)}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setInvReturnOpen(false)}
-                    className="p-1 text-[#667085] hover:text-[#172033]"
-                    aria-label="Close return panel"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
                 </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Invoice Item *</label>
-                  <select
-                    value={invRetItemId}
-                    onChange={(e) => handleInvItemOrQtyChange(e.target.value, invRetQty, invRetUnit)}
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs font-medium"
-                  >
-                    {(viewing.items ?? []).map((it) => {
-                      const rem = Math.max(0, it.paid_bottles + it.free_bottles - Number(it.returned_bottles ?? 0));
-                      return (
-                        <option key={it.id} value={it.id} disabled={rem <= 0}>
-                          {it.product_name} (Returnable: {formatStockQty(rem, Math.max(1, it.bottles_per_case ?? 24))})
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Return Qty *</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={invRetQty}
-                      onChange={(e) => handleInvItemOrQtyChange(invRetItemId, e.target.value, invRetUnit)}
-                      className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Unit *</label>
-                    <select
-                      value={invRetUnit}
-                      onChange={(e) => handleInvItemOrQtyChange(invRetItemId, invRetQty, e.target.value as UnitType)}
-                      className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs"
-                    >
-                      <option value="CASE">Case</option>
-                      <option value="BOTTLE">Bottle</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Minus Amount (₹)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={invRetRefundRupees}
-                      onChange={(e) => setInvRetRefundRupees(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs font-mono tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Stock Condition *</label>
-                    <select
-                      value={invRetCondition}
-                      onChange={(e) => setInvRetCondition(e.target.value as 'RESALABLE' | 'DAMAGED')}
-                      className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs"
-                    >
-                      <option value="RESALABLE">Resalable (Add back to Godown Stock)</option>
-                      <option value="DAMAGED">Damaged (Do Not Restock Godown)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Subtract Amount From</label>
-                    <select
-                      value={invRetMethod}
-                      onChange={(e) => setInvRetMethod(e.target.value as ReturnDeductMethod)}
-                      className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs"
-                    >
-                      <option value="AUTO">Auto (Due first, then Cash / UPI paid)</option>
-                      <option value="CASH">Minus from Cash Paid</option>
-                      <option value="UPI">Minus from UPI Paid</option>
-                      <option value="DUE_ADJUSTMENT">Minus from Unpaid / Due</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-[#3D4A63] mb-1">Reason</label>
-                  <input
-                    value={invRetReason}
-                    onChange={(e) => setInvRetReason(e.target.value)}
-                    placeholder="e.g. 1 case returned to godown"
-                    className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-xs"
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#D9DEE7]/70 pt-2.5">
+                  <StatusTag
+                    status={
+                      viewing.status === 'COMPLETED'
+                        ? 'success'
+                        : viewing.status === 'REPORTING_ONLY'
+                          ? 'info'
+                          : 'danger'
+                    }
+                    label={
+                      viewing.status === 'COMPLETED'
+                        ? 'Stock Deducted'
+                        : viewing.status === 'REPORTING_ONLY'
+                          ? 'Historical Reporting-Only'
+                          : 'Cancelled'
+                    }
+                  />
+                  <StatusTag
+                    status={
+                      viewingPaySummary.status === 'LOADED'
+                        ? 'info'
+                        : viewingPaySummary.status === 'PAID'
+                          ? 'success'
+                          : viewingPaySummary.status === 'PARTIAL'
+                            ? 'warning'
+                            : 'danger'
+                    }
+                    label={
+                      viewingPaySummary.status === 'LOADED'
+                        ? 'Vehicle Loaded'
+                        : viewingPaySummary.status === 'PAID'
+                          ? `Paid (${formatPaymentMethodLabel(viewingPaySummary.method)})`
+                          : viewingPaySummary.status === 'PARTIAL'
+                            ? 'Partial'
+                            : 'Due'
+                    }
                   />
                 </div>
+              </div>
 
-                {invReturnPreview && (
-                  <div className="rounded-lg border border-[#D9DEE7] bg-white p-2.5 text-[11px] space-y-1 text-[#3D4A63] font-mono tabular-nums">
-                    <div className="flex justify-between">
-                      <span>Godown Stock Impact</span>
-                      <span className="font-semibold text-[#166534]">
-                        {invRetCondition === 'RESALABLE'
-                          ? `+${invRetParsedQty} ${invRetUnit} back to Godown`
-                          : '0 (Damaged)'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Net Invoice Total</span>
-                      <span>
-                        {formatINR(viewing.total_revenue_paise)} → <strong>{formatINR(invReturnPreview.newTotal)}</strong>
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>After Minus Breakdown</span>
-                      <span>
-                        Cash {formatINR(invReturnPreview.newCash)} · UPI {formatINR(invReturnPreview.newUpi)} · Due{' '}
-                        {formatINR(invReturnPreview.newDue)}
-                      </span>
-                    </div>
-                  </div>
-                )}
+              {/* 2. Products Table */}
+              <div className="overflow-hidden rounded-xl border border-[#D9DEE7] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8]/70 font-semibold text-[#667085]">
+                      <th className="px-3.5 py-2.5">Product Name</th>
+                      <th className="px-3.5 py-2.5 text-right">Billed Qty (Paid + Free)</th>
+                      <th className="px-3.5 py-2.5 text-right">Net Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#D9DEE7]/60">
+                    {(viewing.items ?? []).map((item) => {
+                      const returnedBtl = Number(item.returned_bottles ?? 0);
+                      const returnedAmt = Number(item.returned_amount_paise ?? 0);
+                      const bpc = Math.max(1, item.bottles_per_case ?? 24);
+                      const freeBottles =
+                        Number(item.free_bottles ?? 0) > 0
+                          ? Number(item.free_bottles)
+                          : Number(item.free_qty ?? 0) > 0
+                            ? item.free_unit === 'CASE'
+                              ? Number(item.free_qty) * bpc
+                              : Number(item.free_qty)
+                            : 0;
+                      const freeChargeAmt = freeBottles * FREE_BOTTLE_CHARGE_PAISE;
+                      const netLineAmt = Math.max(0, item.line_revenue_paise + freeChargeAmt);
+                      const paidUnitLabel =
+                        item.paid_unit === 'CASE'
+                          ? item.paid_qty === 1
+                            ? 'Case'
+                            : 'Cases'
+                          : item.paid_qty === 1
+                            ? 'Bottle'
+                            : 'Bottles';
+                      const freeUnitLabel =
+                        item.free_unit === 'CASE'
+                          ? item.free_qty === 1
+                            ? 'Case'
+                            : 'Cases'
+                          : item.free_qty === 1
+                            ? 'Bottle'
+                            : 'Bottles';
 
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setInvReturnOpen(false)}
-                    className="h-9 rounded-lg border border-[#D9DEE7] bg-white px-3 text-xs font-medium text-[#3D4A63]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingInvReturn}
-                    className="h-9 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
-                  >
-                    {savingInvReturn ? 'Updating Invoice…' : 'Confirm Return & Update Invoice'}
-                  </button>
+                      return (
+                        <tr key={item.id}>
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-medium text-[#172033]">{item.product_name}</div>
+                            {returnedBtl > 0 && (
+                              <div className="mt-0.5 text-[11px] text-[#B45309]">
+                                Returned: {formatStockQty(returnedBtl, bpc)} (-{formatINR(returnedAmt)})
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#3D4A63] whitespace-nowrap">
+                            <span>
+                              {item.paid_qty} {paidUnitLabel}
+                            </span>
+                            {item.free_qty > 0 && (
+                              <span className="text-[#667085]">
+                                {' '}
+                                + {item.free_qty} {freeUnitLabel} Free
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#172033] whitespace-nowrap">
+                            {formatINR(netLineAmt)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 3. Summary (exact order: Total Load Amount, Total Returned Value, Collected Amount, Due Amount) */}
+              <div className="rounded-xl border border-[#D9DEE7] bg-[#F4F6F8]/60 p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between text-[#3D4A63]">
+                  <span>Total Load Amount</span>
+                  <span className="font-mono font-semibold tabular-nums text-[#172033]">
+                    {formatINR(totalLoadAmountPaise)}
+                  </span>
                 </div>
-              </form>
-            )}
 
-            {/* Linked Returns on this Invoice */}
-            {viewingReturns.length > 0 && (
-              <div className="rounded-lg border border-[#D9DEE7] bg-white p-3 space-y-2">
-                <div className="text-xs font-semibold text-[#172033]">Returns Applied to This Invoice</div>
-                <div className="divide-y divide-[#D9DEE7]/60">
-                  {viewingReturns.map((r) => (
-                    <div key={r.id} className="flex items-center justify-between py-1.5 text-xs">
-                      <div>
-                        <span className="font-mono font-semibold text-[#172033]">{r.return_no}</span>
-                        <span className="text-[#667085]">
-                          {' '}
-                          · {r.quantity} {r.unit} {r.product_name} ({r.condition === 'RESALABLE' ? 'Restocked' : 'Damaged'})
-                        </span>
-                      </div>
-                      <div className="font-mono tabular-nums text-[#B45309] whitespace-nowrap">
-                        -{formatINR(r.refund_paise)} ({formatRefundMethodLabel(r.refund_method)})
-                      </div>
+                <div className="flex items-center justify-between text-[#3D4A63]">
+                  <span>Total Returned Value</span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      returnedAmountPaise > 0 ? 'text-[#B45309]' : 'text-[#667085]'
+                    }`}
+                  >
+                    {returnedAmountPaise > 0 ? `-${formatINR(returnedAmountPaise)}` : formatINR(0)}
+                  </span>
+                </div>
+
+                <div className="space-y-1 border-t border-[#D9DEE7]/70 pt-2.5">
+                  <div className="flex items-center justify-between text-[#3D4A63]">
+                    <span>Collected Amount</span>
+                    <span className="font-mono font-semibold tabular-nums text-[#166534]">
+                      {formatINR(collectedAmountPaise)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-end gap-3 font-mono text-[11px] text-[#667085] tabular-nums">
+                    <span>Cash: {formatINR(viewingPaySummary.cash)}</span>
+                    <span>·</span>
+                    <span>UPI: {formatINR(viewingPaySummary.upi)}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-[#D9DEE7] pt-2.5">
+                  <div className="flex items-center justify-between text-sm font-semibold">
+                    <span className="text-[#172033]">Due Amount</span>
+                    {isLoadedPending ? (
+                      <span className="font-mono text-xs font-medium text-[#1D4ED8]">
+                        Pending Confirmation
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-mono tabular-nums ${
+                          dueAmountPaise > 0 ? 'text-[#B42318]' : 'text-[#166534]'
+                        }`}
+                      >
+                        {formatINR(dueAmountPaise)}
+                      </span>
+                    )}
+                  </div>
+
+                  {viewing.due_entries && viewing.due_entries.length > 0 && (
+                    <div className="rounded-lg border border-[#FDE68A] bg-white p-2.5 divide-y divide-[#FDE68A]/70">
+                      {viewing.due_entries.map((d) => {
+                        const rem = Math.max(0, d.due_amount_paise - d.paid_amount_paise);
+                        return (
+                          <div key={d.id} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0 text-xs">
+                            <div>
+                              <div className="font-medium text-[#172033]">{d.customer_name}</div>
+                              <div className="font-mono text-[11px] text-[#667085]">
+                                {d.customer_phone || 'No mobile number'}
+                                {d.status === 'PAID' && d.collected_date
+                                  ? ` · Collected on ${formatDateShort(d.collected_date)}`
+                                  : d.paid_amount_paise > 0
+                                    ? ` · Paid ${formatINR(d.paid_amount_paise)}`
+                                    : ''}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              <span className="font-mono font-semibold tabular-nums text-[#172033]">
+                                {formatINR(rem > 0 ? rem : d.due_amount_paise)}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                  d.status === 'PAID'
+                                    ? 'bg-[#F0FDF4] text-[#166534]'
+                                    : d.status === 'PARTIAL'
+                                      ? 'bg-[#FFFBEB] text-[#92400E]'
+                                      : 'bg-[#FEF3F2] text-[#B42318]'
+                                }`}
+                              >
+                                {d.status === 'PAID'
+                                  ? 'Paid'
+                                  : d.status === 'PARTIAL'
+                                    ? 'Partial'
+                                    : 'Unpaid'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
+                  )}
                 </div>
               </div>
-            )}
 
-            <div className="rounded-lg bg-[#F4F6F8] p-3 text-xs space-y-1">
-              {Number(viewing.free_bottle_charge_paise ?? 0) > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-[#667085]">Free Bottle Charge</span>
-                  <span className="font-mono tabular-nums">{formatINR(Number(viewing.free_bottle_charge_paise ?? 0))}</span>
+              {/* 4. Below Summary: Supplementary Read-Only Info */}
+              {viewingReturns.length > 0 && (
+                <div className="rounded-lg border border-[#D9DEE7] bg-white p-3 space-y-2">
+                  <div className="text-xs font-semibold text-[#172033]">Returns Applied to This Invoice</div>
+                  <div className="divide-y divide-[#D9DEE7]/60">
+                    {viewingReturns.map((r) => (
+                      <div key={r.id} className="flex items-center justify-between py-1.5 text-xs">
+                        <div>
+                          <span className="font-mono font-semibold text-[#172033]">{r.return_no}</span>
+                          <span className="text-[#667085]">
+                            {' '}
+                            · {r.quantity} {r.unit} {r.product_name} ({r.condition === 'RESALABLE' ? 'Restocked' : 'Damaged'})
+                          </span>
+                        </div>
+                        <div className="font-mono tabular-nums text-[#B45309] whitespace-nowrap">
+                          -{formatINR(r.refund_paise)} ({formatRefundMethodLabel(r.refund_method)})
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
-              <div className="flex justify-between">
-                <span className="text-[#667085]">Cost of Goods Sold (Paid + Free)</span>
-                <span className="font-mono tabular-nums">{formatINR(viewing.cogs_paise)}</span>
-              </div>
-              <div className="flex justify-between font-semibold text-[#166534]">
-                <span>Gross Profit on Invoice</span>
-                <span className="font-mono tabular-nums">{formatINR(viewing.total_revenue_paise - viewing.cogs_paise)}</span>
+
+              <div className="rounded-lg bg-[#F4F6F8] p-3 text-xs space-y-1">
+                {Number(viewing.free_bottle_charge_paise ?? 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-[#667085]">Free Bottle Charge</span>
+                    <span className="font-mono tabular-nums">{formatINR(Number(viewing.free_bottle_charge_paise ?? 0))}</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-[#667085]">Cost of Goods Sold (Paid + Free)</span>
+                  <span className="font-mono tabular-nums">{formatINR(viewing.cogs_paise)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-[#166534]">
+                  <span>Gross Profit on Invoice</span>
+                  <span className="font-mono tabular-nums">{formatINR(viewing.total_revenue_paise - viewing.cogs_paise)}</span>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </DetailDrawer>
 
       {/* Standalone Record Return Drawer (with optional Invoice link) */}

@@ -492,11 +492,11 @@ export const databaseService = {
     const sb = requireSupabase();
     const { data, error } = await sb
       .from('sales')
-      .select('*, sale_items(*, products(name, sku, bottles_per_case))')
+      .select('*, sale_items(*, products(name, sku, bottles_per_case)), invoice_dues(*)')
       .order('sale_date', { ascending: false })
       .order('created_at', { ascending: false });
     throwIfError(error);
-    return ((data ?? []) as Array<Sale & { sale_items?: Array<Record<string, unknown>> }>).map((s) => ({
+    return ((data ?? []) as Array<Sale & { sale_items?: Array<Record<string, unknown>>; invoice_dues?: Sale['due_entries'] }>).map((s) => ({
       ...s,
       items: (s.sale_items ?? []).map((item) => {
         const prod = item.products as { name: string; sku: string; bottles_per_case: number } | undefined;
@@ -507,6 +507,7 @@ export const databaseService = {
           bottles_per_case: prod?.bottles_per_case,
         };
       }),
+      due_entries: s.invoice_dues ?? [],
     }));
   },
 
@@ -518,7 +519,7 @@ export const databaseService = {
     reporting_only?: boolean;
     delivery_amount_paise?: number;
     free_bottle_charge_paise?: number;
-    payment_method?: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+    payment_method?: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID' | 'LOADED';
     paid_cash_paise?: number | null;
     paid_upi_paise?: number | null;
     notes?: string;
@@ -564,6 +565,89 @@ export const databaseService = {
       p_payment_method: input.payment_method,
       p_paid_cash_paise: input.paid_cash_paise ?? null,
       p_paid_upi_paise: input.paid_upi_paise ?? null,
+    });
+    throwIfError(error);
+    return data as Sale;
+  },
+
+  async confirmLoadedInvoice(input: {
+    sale_id: string;
+    return_items: Array<{
+      sale_item_id: string;
+      return_paid_qty: number;
+      return_paid_bottles?: number;
+      return_free_qty: number;
+      return_free_bottles?: number;
+    }>;
+    payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI';
+    paid_cash_paise: number;
+    paid_upi_paise: number;
+    due_entries?: Array<{
+      customer_name: string;
+      customer_phone: string;
+      due_amount_paise: number;
+    }>;
+    customer_name?: string;
+    customer_phone?: string;
+  }): Promise<Sale> {
+    const sb = requireSupabase();
+    const { data, error } = await sb.rpc('confirm_loaded_invoice', {
+      p_sale_id: input.sale_id,
+      p_return_items: input.return_items,
+      p_payment_method: input.payment_method,
+      p_paid_cash_paise: input.paid_cash_paise,
+      p_paid_upi_paise: input.paid_upi_paise,
+      p_due_entries: input.due_entries ?? [],
+      p_customer_name: input.customer_name ?? null,
+      p_customer_phone: input.customer_phone ?? '',
+    });
+    throwIfError(error);
+    return data as Sale;
+  },
+
+  async updateConfirmedInvoiceReturns(input: {
+    sale_id: string;
+    return_items: Array<{
+      sale_item_id: string;
+      return_paid_qty: number;
+      return_paid_bottles?: number;
+      return_free_qty: number;
+      return_free_bottles?: number;
+    }>;
+    payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI';
+    paid_cash_paise: number;
+    paid_upi_paise: number;
+    due_entries?: Array<{
+      customer_name: string;
+      customer_phone: string;
+      due_amount_paise: number;
+    }>;
+  }): Promise<Sale> {
+    const sb = requireSupabase();
+    const { data, error } = await sb.rpc('update_confirmed_invoice_returns', {
+      p_sale_id: input.sale_id,
+      p_return_items: input.return_items,
+      p_payment_method: input.payment_method,
+      p_paid_cash_paise: input.paid_cash_paise,
+      p_paid_upi_paise: input.paid_upi_paise,
+      p_due_entries: input.due_entries ?? [],
+    });
+    throwIfError(error);
+    return data as Sale;
+  },
+
+  async recordDueCollection(input: {
+    sale_id: string;
+    due_id?: string | null;
+    collected_paise: number;
+    collected_date: string;
+  }): Promise<Sale> {
+    const sb = requireSupabase();
+    const { data, error } = await sb.rpc('record_due_collection', {
+      p_sale_id: input.sale_id,
+      p_due_id: input.due_id ?? null,
+      p_collected_paise: input.collected_paise,
+      p_collected_date: input.collected_date,
     });
     throwIfError(error);
     return data as Sale;

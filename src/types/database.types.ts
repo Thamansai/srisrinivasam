@@ -145,6 +145,7 @@ export type Database = {
           invoice_no: string;
           customer_id: string | null;
           customer_name_snapshot: string;
+          customer_phone_snapshot: string;
           sale_date: string;
           status: 'COMPLETED' | 'REPORTING_ONLY' | 'CANCELLED';
           subtotal_paise: number;
@@ -153,8 +154,8 @@ export type Database = {
           free_bottle_charge_paise: number;
           total_revenue_paise: number;
           cogs_paise: number;
-          payment_status: 'PAID' | 'PARTIAL' | 'UNPAID';
-          payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID';
+          payment_status: 'PAID' | 'PARTIAL' | 'UNPAID' | 'LOADED';
+          payment_method: 'CASH' | 'UPI' | 'CASH_AND_UPI' | 'UNPAID' | 'LOADED';
           paid_cash_paise: number;
           paid_upi_paise: number;
           returned_amount_paise: number;
@@ -185,6 +186,8 @@ export type Database = {
           line_revenue_paise: number;
           cost_snapshot_paise: number;
           returned_bottles: number;
+          returned_paid_bottles: number;
+          returned_free_bottles: number;
           returned_amount_paise: number;
           scheme_id: string | null;
           created_at: string;
@@ -204,6 +207,33 @@ export type Database = {
             columns: ['product_id'];
             isOneToOne: false;
             referencedRelation: 'products';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      invoice_dues: {
+        Row: {
+          id: string;
+          created_by: string;
+          sale_id: string;
+          customer_name: string;
+          customer_phone: string;
+          due_amount_paise: number;
+          paid_amount_paise: number;
+          status: 'UNPAID' | 'PARTIAL' | 'PAID';
+          collected_date: string | null;
+          notes: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: Record<string, unknown>;
+        Update: Record<string, unknown>;
+        Relationships: [
+          {
+            foreignKeyName: 'invoice_dues_sale_id_fkey';
+            columns: ['sale_id'];
+            isOneToOne: false;
+            referencedRelation: 'sales';
             referencedColumns: ['id'];
           },
         ];
@@ -484,6 +514,9 @@ export type Database = {
       record_purchase: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['purchases']['Row'] };
       receive_purchase: { Args: { p_purchase_id: string }; Returns: Database['public']['Tables']['purchases']['Row'] };
       record_sale: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
+      confirm_loaded_invoice: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
+      update_confirmed_invoice_returns: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
+      record_due_collection: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
       update_sale_payment: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['sales']['Row'] };
       record_scheme_fulfilment: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['scheme_fulfilments']['Row'] };
       record_sales_return: { Args: Record<string, unknown>; Returns: Database['public']['Tables']['returns']['Row'] };
