@@ -22,6 +22,7 @@ export type NavRoute =
   | 'sales'
   | 'schemes'
   | 'customers'
+  | 'due'
   | 'expenses'
   | 'reports'
   | 'excel-agent'

@@ -16,6 +16,7 @@ import {
   Settings,
   ShoppingCart,
   Truck,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate.tsx';
@@ -29,6 +30,7 @@ import { PurchasesPage } from './pages/PurchasesPage.tsx';
 import { SalesPage } from './pages/SalesPage.tsx';
 import { SchemesPage } from './pages/SchemesPage.tsx';
 import { CustomersPage } from './pages/CustomersPage.tsx';
+import { DuePage } from './pages/DuePage.tsx';
 import { ExpensesPage } from './pages/ExpensesPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { ExcelAgentPage } from './pages/ExcelAgentPage.tsx';
@@ -39,6 +41,7 @@ interface NavItem {
   id: NavRoute;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  iconClassName?: string;
   section?: 'core' | 'finance' | 'automation';
 }
 
@@ -49,7 +52,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'purchases', label: 'Purchases', icon: Truck, section: 'core' },
   { id: 'sales', label: 'Sales', icon: ShoppingCart, section: 'core' },
   { id: 'schemes', label: 'Schemes & Free', icon: Gift, section: 'core' },
-  { id: 'customers', label: 'Vehicles', icon: Truck, section: 'core' },
+  { id: 'customers', label: 'Vehicles', icon: Truck, iconClassName: '-scale-x-100', section: 'core' },
+  { id: 'due', label: 'Due', icon: Wallet, section: 'core' },
   { id: 'expenses', label: 'Income & Expenses', icon: Receipt, section: 'finance' },
   { id: 'reports', label: 'Reports', icon: BarChart3, section: 'finance' },
   { id: 'excel-agent', label: 'AI Excel Agent', icon: FileSpreadsheet, section: 'automation' },
@@ -254,7 +258,11 @@ export default function App() {
                         : 'text-[#3D4A63] hover:bg-[#F4F6F8] hover:text-[#172033]'
                     }`}
                   >
-                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#1D4ED8]' : 'text-[#667085]'}`} />
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-[#1D4ED8]' : 'text-[#667085]'} ${
+                        item.iconClassName ?? ''
+                      }`}
+                    />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -425,6 +433,7 @@ export default function App() {
           {route === 'sales' && <SalesPage onToast={setToast} />}
           {route === 'schemes' && <SchemesPage onToast={setToast} />}
           {route === 'customers' && <CustomersPage onToast={setToast} />}
+          {route === 'due' && <DuePage onToast={setToast} />}
           {route === 'expenses' && <ExpensesPage onToast={setToast} />}
           {route === 'reports' && <ReportsPage onToast={setToast} />}
           {route === 'excel-agent' && <ExcelAgentPage onToast={setToast} onNavigate={navigate} />}
