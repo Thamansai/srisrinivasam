@@ -34,15 +34,20 @@ import type {
   UnitType,
 } from '../types/domain.ts';
 
-interface SaleLineDraft {
+interface PaidLineDraft {
   brand: string;
   product_id: string;
-  paid_qty: number;
-  paid_unit: UnitType;
-  free_qty: number;
-  free_unit: UnitType;
+  case_qty: number;
+  bottle_qty: number;
   unit_price_rupees: string;
-  discount_rupees: string;
+  scheme_id: string | null;
+}
+
+interface FreeLineDraft {
+  brand: string;
+  product_id: string;
+  case_qty: number;
+  bottle_qty: number;
   scheme_id: string | null;
 }
 
@@ -189,8 +194,10 @@ export function SalesPage({
   const [saleDate, setSaleDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invoiceNo, setInvoiceNo] = useState('');
   const [deliveryRupees, setDeliveryRupees] = useState('0');
+  const [discountRupees, setDiscountRupees] = useState('0');
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<SaleLineDraft[]>([]);
+  const [paidLines, setPaidLines] = useState<PaidLineDraft[]>([]);
+  const [freeLines, setFreeLines] = useState<FreeLineDraft[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Confirm Loaded Invoice Modal state
@@ -274,48 +281,44 @@ export function SalesPage({
     setSaleDate(new Date().toISOString().slice(0, 10));
     setInvoiceNo('');
     setDeliveryRupees('0');
+    setDiscountRupees('0');
     setNotes('');
-    setLines(
+    setPaidLines(
       products.length > 0
         ? [
             {
               brand: '',
               product_id: '',
-              paid_qty: 5,
-              paid_unit: 'CASE',
-              free_qty: 0,
-              free_unit: 'BOTTLE',
+              case_qty: 5,
+              bottle_qty: 0,
               unit_price_rupees: '0',
-              discount_rupees: '0',
               scheme_id: null,
             },
           ]
         : []
     );
+    setFreeLines([]);
     setCreateOpen(true);
   };
 
-  const addLine = () => {
+  const addPaidLine = () => {
     if (products.length === 0) return;
-    setLines([
-      ...lines,
+    setPaidLines((prev) => [
+      ...prev,
       {
         brand: '',
         product_id: '',
-        paid_qty: 1,
-        paid_unit: 'CASE',
-        free_qty: 0,
-        free_unit: 'BOTTLE',
+        case_qty: 1,
+        bottle_qty: 0,
         unit_price_rupees: '0',
-        discount_rupees: '0',
         scheme_id: null,
       },
     ]);
   };
 
-  const updateLine = (idx: number, patch: Partial<SaleLineDraft>) => {
-    setLines(
-      lines.map((l, i) => {
+  const updatePaidLine = (idx: number, patch: Partial<PaidLineDraft>) => {
+    setPaidLines((prev) =>
+      prev.map((l, i) => {
         if (i !== idx) return l;
         const next = { ...l, ...patch };
         if (patch.brand !== undefined && patch.brand !== l.brand) {
@@ -323,48 +326,111 @@ export function SalesPage({
           next.unit_price_rupees = '0';
           next.scheme_id = null;
         }
-        if (patch.product_id !== undefined || patch.paid_unit !== undefined) {
+        if (patch.product_id !== undefined) {
           const prod = products.find((p) => p.id === next.product_id);
-          if (prod) {
-            const p =
-              next.paid_unit === 'CASE'
-                ? prod.selling_price_paise
-                : Math.round(prod.selling_price_paise / Math.max(1, prod.bottles_per_case));
-            next.unit_price_rupees = paiseToRupeesInput(p);
-          } else if (patch.product_id !== undefined) {
-            next.unit_price_rupees = '0';
-          }
+          next.unit_price_rupees = prod ? paiseToRupeesInput(prod.selling_price_paise) : '0';
         }
         return next;
       })
     );
   };
 
-  const applySchemeToLine = (idx: number, scheme: Scheme) => {
-    const l = lines[idx];
-    const mult = Math.floor(l.paid_qty / scheme.buy_qty);
-    if (mult > 0) {
-      updateLine(idx, {
-        free_qty: mult * scheme.free_qty,
-        free_unit: scheme.free_unit,
-        scheme_id: scheme.id,
-      });
-    }
+  const addFreeLine = () => {
+    if (products.length === 0) return;
+    setFreeLines((prev) => [
+      ...prev,
+      {
+        brand: '',
+        product_id: '',
+        case_qty: 0,
+        bottle_qty: 1,
+        scheme_id: null,
+      },
+    ]);
   };
 
-  const subtotalPaise = lines.reduce(
-    (acc, l) => acc + Math.max(0, l.paid_qty) * rupeesToPaise(l.unit_price_rupees),
-    0
-  );
-  const totalDiscountPaise = lines.reduce((acc, l) => acc + rupeesToPaise(l.discount_rupees), 0);
-  const freeBottleChargePaise = lines.reduce((acc, l) => {
-    const freeQty = Math.max(0, l.free_qty);
-    if (freeQty === 0) return acc;
+  const updateFreeLine = (idx: number, patch: Partial<FreeLineDraft>) => {
+    setFreeLines((prev) =>
+      prev.map((l, i) => {
+        if (i !== idx) return l;
+        const next = { ...l, ...patch };
+        if (patch.brand !== undefined && patch.brand !== l.brand) {
+          next.product_id = '';
+          next.scheme_id = null;
+        }
+        return next;
+      })
+    );
+  };
+
+  const applySchemeToPaidLine = (idx: number, scheme: Scheme) => {
+    const l = paidLines[idx];
+    if (!l) return;
+    const paidProd = products.find((p) => p.id === l.product_id);
+    if (!paidProd) return;
+    const bpc = Math.max(1, paidProd.bottles_per_case);
+    const buyBaseQty =
+      scheme.buy_unit === 'CASE' ? l.case_qty : l.case_qty * bpc + l.bottle_qty;
+    const mult = Math.floor(buyBaseQty / Math.max(1, scheme.buy_qty));
+    if (mult <= 0) return;
+
+    const targetProductId = scheme.free_product_id || l.product_id;
+    const targetProd = products.find((p) => p.id === targetProductId) ?? paidProd;
+    const targetBrand = extractProductBrand(targetProd);
+    const totalFreeQty = mult * scheme.free_qty;
+    const freeCases = scheme.free_unit === 'CASE' ? totalFreeQty : 0;
+    const freeBottles = scheme.free_unit === 'BOTTLE' ? totalFreeQty : 0;
+
+    setFreeLines((prev) => {
+      const existingIdx = prev.findIndex((fl) => fl.product_id === targetProductId);
+      if (existingIdx >= 0) {
+        return prev.map((fl, i) =>
+          i === existingIdx
+            ? {
+                ...fl,
+                brand: targetBrand,
+                case_qty: freeCases,
+                bottle_qty: freeBottles,
+                scheme_id: scheme.id,
+              }
+            : fl
+        );
+      }
+      return [
+        ...prev,
+        {
+          brand: targetBrand,
+          product_id: targetProductId,
+          case_qty: freeCases,
+          bottle_qty: freeBottles,
+          scheme_id: scheme.id,
+        },
+      ];
+    });
+  };
+
+  const subtotalPaise = paidLines.reduce((acc, l) => {
     const prod = products.find((p) => p.id === l.product_id);
-    const freeBottles =
-      l.free_unit === 'CASE' ? (prod ? freeQty * prod.bottles_per_case : 0) : freeQty;
+    const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+    const casePricePaise = Math.max(0, rupeesToPaise(l.unit_price_rupees));
+    const bottlePricePaise = Math.round(casePricePaise / bpc);
+    return (
+      acc +
+      Math.max(0, l.case_qty) * casePricePaise +
+      Math.max(0, l.bottle_qty) * bottlePricePaise
+    );
+  }, 0);
+
+  const totalDiscountPaise = Math.min(subtotalPaise, Math.max(0, rupeesToPaise(discountRupees)));
+
+  const freeBottleChargePaise = freeLines.reduce((acc, l) => {
+    if (!l.product_id) return acc;
+    const prod = products.find((p) => p.id === l.product_id);
+    const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+    const freeBottles = Math.max(0, l.case_qty) * bpc + Math.max(0, l.bottle_qty);
     return acc + freeBottles * FREE_BOTTLE_CHARGE_PAISE;
   }, 0);
+
   const deliveryPaise = settings?.delivery_policy === 'DISABLED' ? 0 : rupeesToPaise(deliveryRupees);
   const totalRevenuePaise =
     Math.max(0, subtotalPaise - totalDiscountPaise) +
@@ -378,28 +444,157 @@ export function SalesPage({
       : selectedCustomerObj.name
     : 'Walk-in Retailer';
 
-  const stockCheck = lines.map((l) => {
-    const prod = products.find((p) => p.id === l.product_id);
-    if (!prod) return { ok: true, outflowBottles: 0, remainingBottles: 0, name: '' };
-    const paidB = l.paid_unit === 'CASE' ? l.paid_qty * prod.bottles_per_case : l.paid_qty;
-    const freeB = l.free_unit === 'CASE' ? l.free_qty * prod.bottles_per_case : l.free_qty;
-    const outflow = paidB + freeB;
-    const current = prod.current_bottles ?? 0;
-    const remaining = current - outflow;
-    return {
-      ok: remaining >= 0 || settings?.negative_stock_policy === 'ALLOW_WITH_WARNING',
-      outflowBottles: outflow,
-      remainingBottles: remaining,
-      bottlesPerCase: prod.bottles_per_case,
-      name: prod.name,
-    };
-  });
+  const productOutflowMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of paidLines) {
+      if (!l.product_id) continue;
+      const prod = products.find((p) => p.id === l.product_id);
+      if (!prod) continue;
+      const btl = Math.max(0, l.case_qty) * Math.max(1, prod.bottles_per_case) + Math.max(0, l.bottle_qty);
+      map.set(l.product_id, (map.get(l.product_id) ?? 0) + btl);
+    }
+    for (const l of freeLines) {
+      if (!l.product_id) continue;
+      const prod = products.find((p) => p.id === l.product_id);
+      if (!prod) continue;
+      const btl = Math.max(0, l.case_qty) * Math.max(1, prod.bottles_per_case) + Math.max(0, l.bottle_qty);
+      map.set(l.product_id, (map.get(l.product_id) ?? 0) + btl);
+    }
+    return map;
+  }, [paidLines, freeLines, products]);
 
-  const hasStockBlock = stockCheck.some((c) => !c.ok);
+  const stockCheckByProduct = useMemo(() => {
+    const map = new Map<
+      string,
+      { ok: boolean; outflowBottles: number; remainingBottles: number; bottlesPerCase: number; name: string }
+    >();
+    for (const [prodId, outflow] of productOutflowMap.entries()) {
+      const prod = products.find((p) => p.id === prodId);
+      if (!prod) continue;
+      const current = prod.current_bottles ?? 0;
+      const remaining = current - outflow;
+      map.set(prodId, {
+        ok: remaining >= 0 || settings?.negative_stock_policy === 'ALLOW_WITH_WARNING',
+        outflowBottles: outflow,
+        remainingBottles: remaining,
+        bottlesPerCase: prod.bottles_per_case,
+        name: prod.name,
+      });
+    }
+    return map;
+  }, [productOutflowMap, products, settings]);
+
+  const hasStockBlock = Array.from(stockCheckByProduct.values()).some((c) => !c.ok);
+
+  const totalOutflowSummary = Array.from(productOutflowMap.values()).reduce((acc, v) => acc + v, 0);
+
+  const canSubmitLoad =
+    !hasStockBlock &&
+    (paidLines.length > 0 || freeLines.length > 0) &&
+    paidLines.every((l) => Boolean(l.product_id) && (l.case_qty > 0 || l.bottle_qty > 0)) &&
+    freeLines.every((l) => Boolean(l.product_id) && (l.case_qty > 0 || l.bottle_qty > 0)) &&
+    totalOutflowSummary > 0;
 
   const handleConfirmSale = async () => {
     setSubmitting(true);
     try {
+      const freeByProduct = new Map<string, { bottles: number; schemeId: string | null }>();
+      for (const fl of freeLines) {
+        if (!fl.product_id) continue;
+        const prod = products.find((p) => p.id === fl.product_id);
+        const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+        const btl = Math.max(0, fl.case_qty) * bpc + Math.max(0, fl.bottle_qty);
+        if (btl <= 0) continue;
+        const prev = freeByProduct.get(fl.product_id);
+        freeByProduct.set(fl.product_id, {
+          bottles: (prev?.bottles ?? 0) + btl,
+          schemeId: prev?.schemeId ?? fl.scheme_id,
+        });
+      }
+
+      const takeFreeForProduct = (productId: string, bpc: number) => {
+        const entry = freeByProduct.get(productId);
+        if (!entry || entry.bottles <= 0) return null;
+        freeByProduct.delete(productId);
+        const exactCases = entry.bottles % bpc === 0;
+        return {
+          free_qty: exactCases ? entry.bottles / bpc : entry.bottles,
+          free_unit: (exactCases ? 'CASE' : 'BOTTLE') as UnitType,
+          scheme_id: entry.schemeId,
+        };
+      };
+
+      const payloadItems: Array<{
+        product_id: string;
+        paid_qty: number;
+        paid_unit: UnitType;
+        free_qty: number;
+        free_unit: UnitType;
+        unit_price_paise: number;
+        discount_paise: number;
+        scheme_id?: string | null;
+      }> = [];
+
+      let remainingDiscount = totalDiscountPaise;
+
+      for (const l of paidLines) {
+        if (!l.product_id) continue;
+        const prod = products.find((p) => p.id === l.product_id);
+        const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+        const casePricePaise = Math.max(0, rupeesToPaise(l.unit_price_rupees));
+        const bottlePricePaise = Math.round(casePricePaise / bpc);
+
+        if (l.case_qty > 0) {
+          const gross = l.case_qty * casePricePaise;
+          const disc = Math.min(gross, remainingDiscount);
+          remainingDiscount -= disc;
+          const freeAttached = takeFreeForProduct(l.product_id, bpc);
+          payloadItems.push({
+            product_id: l.product_id,
+            paid_qty: l.case_qty,
+            paid_unit: 'CASE',
+            free_qty: freeAttached?.free_qty ?? 0,
+            free_unit: freeAttached?.free_unit ?? 'BOTTLE',
+            unit_price_paise: casePricePaise,
+            discount_paise: disc,
+            scheme_id: freeAttached?.scheme_id ?? l.scheme_id,
+          });
+        }
+
+        if (l.bottle_qty > 0) {
+          const gross = l.bottle_qty * bottlePricePaise;
+          const disc = Math.min(gross, remainingDiscount);
+          remainingDiscount -= disc;
+          const freeAttached = takeFreeForProduct(l.product_id, bpc);
+          payloadItems.push({
+            product_id: l.product_id,
+            paid_qty: l.bottle_qty,
+            paid_unit: 'BOTTLE',
+            free_qty: freeAttached?.free_qty ?? 0,
+            free_unit: freeAttached?.free_unit ?? 'BOTTLE',
+            unit_price_paise: bottlePricePaise,
+            discount_paise: disc,
+            scheme_id: freeAttached?.scheme_id ?? l.scheme_id,
+          });
+        }
+      }
+
+      for (const [prodId, info] of freeByProduct.entries()) {
+        const prod = products.find((p) => p.id === prodId);
+        const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+        const exactCases = info.bottles % bpc === 0;
+        payloadItems.push({
+          product_id: prodId,
+          paid_qty: 0,
+          paid_unit: 'CASE',
+          free_qty: exactCases ? info.bottles / bpc : info.bottles,
+          free_unit: exactCases ? 'CASE' : 'BOTTLE',
+          unit_price_paise: 0,
+          discount_paise: 0,
+          scheme_id: info.schemeId,
+        });
+      }
+
       const created = await databaseService.createSale({
         invoice_no: invoiceNo.trim() || undefined,
         customer_id: customerId || null,
@@ -410,16 +605,7 @@ export function SalesPage({
         paid_cash_paise: 0,
         paid_upi_paise: 0,
         notes: notes.trim(),
-        items: lines.map((l) => ({
-          product_id: l.product_id,
-          paid_qty: l.paid_qty,
-          paid_unit: l.paid_unit,
-          free_qty: l.free_qty,
-          free_unit: l.free_unit,
-          unit_price_paise: rupeesToPaise(l.unit_price_rupees),
-          discount_paise: rupeesToPaise(l.discount_rupees),
-          scheme_id: l.scheme_id,
-        })),
+        items: payloadItems,
       });
       onToast({
         type: 'success',
@@ -507,8 +693,6 @@ export function SalesPage({
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [products]);
-
-  const totalOutflowSummary = stockCheck.reduce((acc, s) => acc + s.outflowBottles, 0);
 
   const latestReturnDateBySaleId = useMemo(() => {
     const map = new Map<string, string>();
@@ -1247,7 +1431,7 @@ export function SalesPage({
             </button>
             <button
               type="button"
-              disabled={hasStockBlock || lines.length === 0 || lines.some((l) => !l.product_id)}
+              disabled={!canSubmitLoad}
               onClick={() => setConfirmOpen(true)}
               className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50"
             >
@@ -1284,7 +1468,7 @@ export function SalesPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-medium text-[#3D4A63] mb-1">Invoice #</label>
               <input
@@ -1292,6 +1476,17 @@ export function SalesPage({
                 onChange={(e) => setInvoiceNo(e.target.value)}
                 placeholder="Auto-generated if blank"
                 className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Discount (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                value={discountRupees}
+                onChange={(e) => setDiscountRupees(e.target.value)}
+                className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
               />
             </div>
             {settings?.delivery_policy !== 'DISABLED' && (
@@ -1311,158 +1506,256 @@ export function SalesPage({
             )}
           </div>
 
+          {/* Paid Block */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#3D4A63]">Sale Lines (Paid & Free Separated)</span>
-              <button type="button" onClick={addLine} className="text-xs font-medium text-[#1D4ED8] hover:underline">
+              <span className="text-xs font-semibold text-[#3D4A63]">Paid</span>
+              <button type="button" onClick={addPaidLine} className="text-xs font-medium text-[#1D4ED8] hover:underline">
                 + Add Line
               </button>
             </div>
-            <div className="space-y-3">
-              {lines.map((line, idx) => {
-                const prod = products.find((p) => p.id === line.product_id);
-                const brandProducts = line.brand
-                  ? products.filter((p) => extractProductBrand(p) === line.brand)
-                  : [];
-                const chk = stockCheck[idx];
-                const matchingScheme = schemes.find(
-                  (s) =>
-                    s.status === 'ACTIVE' &&
-                    s.direction === 'DISTRIBUTOR_TO_CUSTOMER' &&
-                    s.product_id === line.product_id &&
-                    line.paid_unit === s.buy_unit &&
-                    line.paid_qty >= s.buy_qty
-                );
+            {paidLines.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D9DEE7] bg-[#F4F6F8]/40 px-4 py-3 text-xs text-[#667085]">
+                No paid lines added. Click &ldquo;+ Add Line&rdquo; to add paid products.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {paidLines.map((line, idx) => {
+                  const prod = products.find((p) => p.id === line.product_id);
+                  const brandProducts = line.brand
+                    ? products.filter((p) => extractProductBrand(p) === line.brand)
+                    : [];
+                  const chk = line.product_id ? stockCheckByProduct.get(line.product_id) : undefined;
+                  const bpc = Math.max(1, prod?.bottles_per_case ?? 24);
+                  const matchingScheme = schemes.find(
+                    (s) =>
+                      s.status === 'ACTIVE' &&
+                      s.direction === 'DISTRIBUTOR_TO_CUSTOMER' &&
+                      s.product_id === line.product_id &&
+                      (s.buy_unit === 'CASE'
+                        ? line.case_qty >= s.buy_qty
+                        : line.case_qty * bpc + line.bottle_qty >= s.buy_qty)
+                  );
 
-                return (
-                  <div key={idx} className="rounded-xl border border-[#D9DEE7] p-3.5 bg-[#F4F6F8]/40 space-y-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <select
-                        aria-label="Brand"
-                        value={line.brand}
-                        onChange={(e) => updateLine(idx, { brand: e.target.value })}
-                        className="h-10 sm:w-44 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium"
-                      >
-                        <option value="">Select Brand</option>
-                        {availableBrands.map((b) => (
-                          <option key={b} value={b}>
-                            {b}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex flex-1 items-center gap-2 min-w-0">
+                  return (
+                    <div key={idx} className="rounded-xl border border-[#D9DEE7] p-3.5 bg-[#F4F6F8]/40 space-y-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <select
-                          aria-label="Product"
-                          value={line.product_id}
-                          disabled={!line.brand}
-                          onChange={(e) => updateLine(idx, { product_id: e.target.value })}
-                          className="h-10 flex-1 min-w-0 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium disabled:bg-[#F4F6F8] disabled:text-[#667085]"
+                          aria-label="Paid Brand"
+                          value={line.brand}
+                          onChange={(e) => updatePaidLine(idx, { brand: e.target.value })}
+                          className="h-10 sm:w-44 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium"
                         >
-                          <option value="">{line.brand ? 'Select Product' : 'Select Brand First'}</option>
-                          {brandProducts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} (Avail: {formatStockQty(p.current_bottles ?? 0, p.bottles_per_case)})
+                          <option value="">Select Brand</option>
+                          {availableBrands.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
                             </option>
                           ))}
                         </select>
-                        <button
-                          type="button"
-                          disabled={lines.length === 1}
-                          onClick={() => setLines(lines.filter((_, i) => i !== idx))}
-                          className="p-2 text-[#667085] hover:text-[#B42318] disabled:opacity-30 shrink-0"
-                          aria-label="Remove line"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex flex-1 items-center gap-2 min-w-0">
+                          <select
+                            aria-label="Paid Product"
+                            value={line.product_id}
+                            disabled={!line.brand}
+                            onChange={(e) => updatePaidLine(idx, { product_id: e.target.value })}
+                            className="h-10 flex-1 min-w-0 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium disabled:bg-[#F4F6F8] disabled:text-[#667085]"
+                          >
+                            <option value="">{line.brand ? 'Select Product' : 'Select Brand First'}</option>
+                            {brandProducts.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} (Avail: {formatStockQty(p.current_bottles ?? 0, p.bottles_per_case)})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setPaidLines((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 text-[#667085] hover:text-[#B42318] shrink-0"
+                            aria-label="Remove paid line"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Paid Qty</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={line.paid_qty}
-                          onChange={(e) => updateLine(idx, { paid_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
-                        />
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Qty (Case)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={line.case_qty}
+                            onChange={(e) =>
+                              updatePaidLine(idx, { case_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                            }
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Qty (Bottle)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={line.bottle_qty}
+                            onChange={(e) =>
+                              updatePaidLine(idx, { bottle_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                            }
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Price (₹)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={line.unit_price_rupees}
+                            onChange={(e) => updatePaidLine(idx, { unit_price_rupees: e.target.value })}
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Paid Unit</label>
-                        <select
-                          value={line.paid_unit}
-                          onChange={(e) => updateLine(idx, { paid_unit: e.target.value as UnitType })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs"
-                        >
-                          <option value="CASE">Case</option>
-                          <option value="BOTTLE">Bottle</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Free Qty</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={line.free_qty}
-                          onChange={(e) => updateLine(idx, { free_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Free Unit</label>
-                        <select
-                          value={line.free_unit}
-                          onChange={(e) => updateLine(idx, { free_unit: e.target.value as UnitType })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs"
-                        >
-                          <option value="BOTTLE">Bottle</option>
-                          <option value="CASE">Case</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Price (₹)</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={line.unit_price_rupees}
-                          onChange={(e) => updateLine(idx, { unit_price_rupees: e.target.value })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#667085] mb-1">Discount (₹)</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          value={line.discount_rupees}
-                          onChange={(e) => updateLine(idx, { discount_rupees: e.target.value })}
-                          className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
-                        />
-                      </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className={chk && !chk.ok ? 'font-semibold text-[#B42318]' : 'text-[#667085]'}>
-                        {prod
-                          ? `Post-sale stock: ${formatStockQty(chk.remainingBottles, prod.bottles_per_case)}${!chk.ok ? ' (Insufficient stock!)' : ''}`
-                          : ''}
-                      </span>
-                      {matchingScheme && (
-                        <button
-                          type="button"
-                          onClick={() => applySchemeToLine(idx, matchingScheme)}
-                          className="text-xs font-medium text-[#1D4ED8] hover:underline"
-                        >
-                          Apply Scheme: {matchingScheme.name}
-                        </button>
+                      {(prod || matchingScheme) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className={chk && !chk.ok ? 'font-semibold text-[#B42318]' : 'text-[#667085]'}>
+                            {prod && chk
+                              ? `Post-sale stock: ${formatStockQty(chk.remainingBottles, prod.bottles_per_case)}${!chk.ok ? ' (Insufficient stock!)' : ''}`
+                              : ''}
+                          </span>
+                          {matchingScheme && (
+                            <button
+                              type="button"
+                              onClick={() => applySchemeToPaidLine(idx, matchingScheme)}
+                              className="text-xs font-medium text-[#1D4ED8] hover:underline"
+                            >
+                              Apply Scheme: {matchingScheme.name}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Free Block */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-[#3D4A63]">Free</span>
+              <button type="button" onClick={addFreeLine} className="text-xs font-medium text-[#1D4ED8] hover:underline">
+                + Add Line
+              </button>
             </div>
+            {freeLines.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D9DEE7] bg-[#F4F6F8]/40 px-4 py-3 text-xs text-[#667085]">
+                No free lines added. Click &ldquo;+ Add Line&rdquo; to add free items.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {freeLines.map((line, idx) => {
+                  const prod = products.find((p) => p.id === line.product_id);
+                  const brandProducts = line.brand
+                    ? products.filter((p) => extractProductBrand(p) === line.brand)
+                    : [];
+                  const chk = line.product_id ? stockCheckByProduct.get(line.product_id) : undefined;
+
+                  return (
+                    <div key={idx} className="rounded-xl border border-[#D9DEE7] p-3.5 bg-[#F4F6F8]/40 space-y-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <select
+                          aria-label="Free Brand"
+                          value={line.brand}
+                          onChange={(e) => updateFreeLine(idx, { brand: e.target.value })}
+                          className="h-10 sm:w-44 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium"
+                        >
+                          <option value="">Select Brand</option>
+                          {availableBrands.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex flex-1 items-center gap-2 min-w-0">
+                          <select
+                            aria-label="Free Product"
+                            value={line.product_id}
+                            disabled={!line.brand}
+                            onChange={(e) => updateFreeLine(idx, { product_id: e.target.value })}
+                            className="h-10 flex-1 min-w-0 rounded-lg border border-[#D9DEE7] bg-white px-2.5 text-sm font-medium disabled:bg-[#F4F6F8] disabled:text-[#667085]"
+                          >
+                            <option value="">{line.brand ? 'Select Product' : 'Select Brand First'}</option>
+                            {brandProducts.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} (Avail: {formatStockQty(p.current_bottles ?? 0, p.bottles_per_case)})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setFreeLines((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 text-[#667085] hover:text-[#B42318] shrink-0"
+                            aria-label="Remove free line"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Qty (Case)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={line.case_qty}
+                            onChange={(e) =>
+                              updateFreeLine(idx, { case_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                            }
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Qty (Bottle)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={line.bottle_qty}
+                            onChange={(e) =>
+                              updateFreeLine(idx, { bottle_qty: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                            }
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-white px-2 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#667085] mb-1">Price (₹)</label>
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={paiseToRupeesInput(FREE_BOTTLE_CHARGE_PAISE)}
+                            title="Fixed ₹1.00 per bottle service charge"
+                            className="h-10 w-full rounded-lg border border-[#D9DEE7] bg-[#F4F6F8] px-2 text-xs font-mono tabular-nums text-[#667085] cursor-not-allowed"
+                          />
+                        </div>
+                      </div>
+
+                      {prod && chk && (
+                        <div className="text-xs">
+                          <span className={!chk.ok ? 'font-semibold text-[#B42318]' : 'text-[#667085]'}>
+                            Post-sale stock: {formatStockQty(chk.remainingBottles, prod.bottles_per_case)}
+                            {!chk.ok ? ' (Insufficient stock!)' : ''}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-[#D9DEE7] bg-[#F4F6F8] p-4 space-y-1.5 text-xs">
