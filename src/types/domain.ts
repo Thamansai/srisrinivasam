@@ -89,6 +89,11 @@ export interface Customer {
   total_sales_paise?: number;
   order_count?: number;
   free_bottles_received?: number;
+  latest_load_date?: string | null;
+  latest_load_cases_whole?: number;
+  latest_load_loose_bottles?: number;
+  latest_load_free_bottles?: number;
+  latest_load_net_amount_paise?: number;
 }
 
 export interface PurchaseItem {

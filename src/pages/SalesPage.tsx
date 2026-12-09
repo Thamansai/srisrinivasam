@@ -193,7 +193,6 @@ export function SalesPage({
   const [customerId, setCustomerId] = useState<string>('');
   const [saleDate, setSaleDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invoiceNo, setInvoiceNo] = useState('');
-  const [deliveryRupees, setDeliveryRupees] = useState('0');
   const [discountRupees, setDiscountRupees] = useState('0');
   const [notes, setNotes] = useState('');
   const [paidLines, setPaidLines] = useState<PaidLineDraft[]>([]);
@@ -280,7 +279,6 @@ export function SalesPage({
     setCustomerId(customers[0]?.id ?? '');
     setSaleDate(new Date().toISOString().slice(0, 10));
     setInvoiceNo('');
-    setDeliveryRupees('0');
     setDiscountRupees('0');
     setNotes('');
     setPaidLines(
@@ -431,18 +429,23 @@ export function SalesPage({
     return acc + freeBottles * FREE_BOTTLE_CHARGE_PAISE;
   }, 0);
 
-  const deliveryPaise = settings?.delivery_policy === 'DISABLED' ? 0 : rupeesToPaise(deliveryRupees);
-  const totalRevenuePaise =
-    Math.max(0, subtotalPaise - totalDiscountPaise) +
-    freeBottleChargePaise +
-    (settings?.delivery_policy === 'CUSTOMER_CHARGE' ? deliveryPaise : 0);
+  const totalRevenuePaise = Math.max(0, subtotalPaise - totalDiscountPaise) + freeBottleChargePaise;
+
+  const formatVehicleOptionLabel = (c: Customer): string => {
+    const title = c.shop_name || c.name;
+    const details = [
+      c.gst_number,
+      c.name && c.shop_name && c.name !== c.shop_name ? c.name : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return details ? `${title} (${details})` : title;
+  };
 
   const selectedCustomerObj = customers.find((c) => c.id === customerId);
   const selectedCustomerLabel = selectedCustomerObj
-    ? selectedCustomerObj.shop_name
-      ? `${selectedCustomerObj.shop_name} (${selectedCustomerObj.name})`
-      : selectedCustomerObj.name
-    : 'Walk-in Retailer';
+    ? formatVehicleOptionLabel(selectedCustomerObj)
+    : 'Walk-in';
 
   const productOutflowMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -599,7 +602,7 @@ export function SalesPage({
         invoice_no: invoiceNo.trim() || undefined,
         customer_id: customerId || null,
         sale_date: saleDate,
-        delivery_amount_paise: deliveryPaise,
+        delivery_amount_paise: 0,
         free_bottle_charge_paise: freeBottleChargePaise,
         payment_method: 'LOADED',
         paid_cash_paise: 0,
@@ -1417,7 +1420,7 @@ export function SalesPage({
       <DetailDrawer
         open={createOpen}
         title="Create Customer Sale"
-        subtitle="Select customer and stock quantities to load onto the vehicle from godown."
+        subtitle="Select vehicle and stock quantities to load onto the vehicle from godown."
         onClose={() => setCreateOpen(false)}
         widthClass="max-w-2xl"
         footer={
@@ -1443,16 +1446,16 @@ export function SalesPage({
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Customer / Retailer</label>
+              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Vehicle Name</label>
               <select
                 value={customerId}
                 onChange={(e) => setCustomerId(e.target.value)}
                 className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
               >
-                <option value="">Walk-in Retailer</option>
+                <option value="">Walk-in</option>
                 {customers.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.shop_name ? `${c.shop_name} (${c.name})` : c.name}
+                    {formatVehicleOptionLabel(c)}
                   </option>
                 ))}
               </select>
@@ -1468,7 +1471,7 @@ export function SalesPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium text-[#3D4A63] mb-1">Invoice #</label>
               <input
@@ -1489,21 +1492,6 @@ export function SalesPage({
                 className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
               />
             </div>
-            {settings?.delivery_policy !== 'DISABLED' && (
-              <div>
-                <label className="block text-xs font-medium text-[#3D4A63] mb-1">
-                  Delivery Amount (₹) · {settings?.delivery_policy === 'CUSTOMER_CHARGE' ? 'Charged to Customer' : 'Distributor Expense'}
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={deliveryRupees}
-                  onChange={(e) => setDeliveryRupees(e.target.value)}
-                  className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono tabular-nums"
-                />
-              </div>
-            )}
           </div>
 
           {/* Paid Block */}
@@ -1771,12 +1759,6 @@ export function SalesPage({
               <span>Free Bottle Charge</span>
               <span className="font-mono tabular-nums">{formatINR(freeBottleChargePaise)}</span>
             </div>
-            {settings?.delivery_policy === 'CUSTOMER_CHARGE' && deliveryPaise > 0 && (
-              <div className="flex justify-between text-[#3D4A63]">
-                <span>Delivery Charge</span>
-                <span className="font-mono tabular-nums">{formatINR(deliveryPaise)}</span>
-              </div>
-            )}
             <div className="flex justify-between border-t border-[#D9DEE7] pt-2 text-sm font-semibold text-[#172033]">
               <span>Invoice Net Total</span>
               <span className="font-mono tabular-nums">{formatINR(totalRevenuePaise)}</span>

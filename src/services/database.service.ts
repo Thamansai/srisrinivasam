@@ -819,28 +819,84 @@ export const databaseService = {
     const sb = requireSupabase();
     const [custRes, salesRes] = await Promise.all([
       sb.from('customers').select('*').order('is_active', { ascending: false }).order('shop_name').order('name'),
-      sb.from('sales').select('customer_id, total_revenue_paise, status, sale_items(free_bottles)').neq('status', 'CANCELLED'),
+      sb
+        .from('sales')
+        .select(
+          'customer_id, sale_date, created_at, total_revenue_paise, status, sale_items(paid_bottles, free_bottles, products(bottles_per_case))'
+        )
+        .neq('status', 'CANCELLED')
+        .order('sale_date', { ascending: false })
+        .order('created_at', { ascending: false }),
     ]);
     throwIfError(custRes.error);
     throwIfError(salesRes.error);
 
-    const stats = new Map<string, { total_sales_paise: number; order_count: number; free_bottles_received: number }>();
+    const stats = new Map<
+      string,
+      {
+        total_sales_paise: number;
+        order_count: number;
+        free_bottles_received: number;
+        latest_load_date: string | null;
+        latest_load_cases_whole: number;
+        latest_load_loose_bottles: number;
+        latest_load_free_bottles: number;
+        latest_load_net_amount_paise: number;
+      }
+    >();
     for (const s of (salesRes.data ?? []) as Array<{
       customer_id: string | null;
+      sale_date: string;
       total_revenue_paise: number;
-      sale_items?: Array<{ free_bottles: number }>;
+      sale_items?: Array<{
+        paid_bottles: number;
+        free_bottles: number;
+        products?: { bottles_per_case: number } | null;
+      }>;
     }>) {
       if (!s.customer_id) continue;
-      const cur = stats.get(s.customer_id) ?? { total_sales_paise: 0, order_count: 0, free_bottles_received: 0 };
-      cur.total_sales_paise += Number(s.total_revenue_paise || 0);
-      cur.order_count += 1;
-      cur.free_bottles_received += (s.sale_items ?? []).reduce((a, i) => a + Number(i.free_bottles || 0), 0);
-      stats.set(s.customer_id, cur);
+      const existing = stats.get(s.customer_id);
+      const items = s.sale_items ?? [];
+      const loadFreeBottles = items.reduce((a, i) => a + Number(i.free_bottles || 0), 0);
+
+      if (!existing) {
+        let casesWhole = 0;
+        let looseBottles = 0;
+        for (const item of items) {
+          const bpc = Math.max(1, Number(item.products?.bottles_per_case ?? 24));
+          const paidBtl = Math.max(0, Number(item.paid_bottles || 0));
+          casesWhole += Math.floor(paidBtl / bpc);
+          looseBottles += paidBtl % bpc;
+        }
+        stats.set(s.customer_id, {
+          total_sales_paise: Number(s.total_revenue_paise || 0),
+          order_count: 1,
+          free_bottles_received: loadFreeBottles,
+          latest_load_date: s.sale_date || null,
+          latest_load_cases_whole: casesWhole,
+          latest_load_loose_bottles: looseBottles,
+          latest_load_free_bottles: loadFreeBottles,
+          latest_load_net_amount_paise: Number(s.total_revenue_paise || 0),
+        });
+      } else {
+        existing.total_sales_paise += Number(s.total_revenue_paise || 0);
+        existing.order_count += 1;
+        existing.free_bottles_received += loadFreeBottles;
+      }
     }
 
     return ((custRes.data ?? []) as Customer[]).map((c) => ({
       ...c,
-      ...(stats.get(c.id) ?? { total_sales_paise: 0, order_count: 0, free_bottles_received: 0 }),
+      ...(stats.get(c.id) ?? {
+        total_sales_paise: 0,
+        order_count: 0,
+        free_bottles_received: 0,
+        latest_load_date: null,
+        latest_load_cases_whole: 0,
+        latest_load_loose_bottles: 0,
+        latest_load_free_bottles: 0,
+        latest_load_net_amount_paise: 0,
+      }),
     }));
   },
 
@@ -854,7 +910,7 @@ export const databaseService = {
     notes?: string;
   }): Promise<Customer> {
     const sb = requireSupabase();
-    const code = input.code?.trim() || `RET-${Date.now().toString().slice(-5)}`;
+    const code = input.code?.trim() || `VEH-${Date.now().toString().slice(-5)}`;
     const { data, error } = await sb
       .from('customers')
       .insert({

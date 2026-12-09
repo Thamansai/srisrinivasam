@@ -16,7 +16,6 @@ import {
   Settings,
   ShoppingCart,
   Truck,
-  Users,
   X,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate.tsx';
@@ -50,7 +49,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'purchases', label: 'Purchases', icon: Truck, section: 'core' },
   { id: 'sales', label: 'Sales', icon: ShoppingCart, section: 'core' },
   { id: 'schemes', label: 'Schemes & Free', icon: Gift, section: 'core' },
-  { id: 'customers', label: 'Customers', icon: Users, section: 'core' },
+  { id: 'customers', label: 'Vehicles', icon: Truck, section: 'core' },
   { id: 'expenses', label: 'Income & Expenses', icon: Receipt, section: 'finance' },
   { id: 'reports', label: 'Reports', icon: BarChart3, section: 'finance' },
   { id: 'excel-agent', label: 'AI Excel Agent', icon: FileSpreadsheet, section: 'automation' },
@@ -111,8 +110,16 @@ export default function App() {
           }
         }
         for (const c of custs) {
-          if (c.name.toLowerCase().includes(q) || c.shop_name.toLowerCase().includes(q)) {
-            hits.push({ label: c.shop_name || c.name, sub: `Retailer · ${c.area}`, route: 'customers' });
+          if (
+            c.name.toLowerCase().includes(q) ||
+            c.shop_name.toLowerCase().includes(q) ||
+            c.gst_number.toLowerCase().includes(q)
+          ) {
+            hits.push({
+              label: c.shop_name || c.name,
+              sub: c.gst_number ? `Vehicle · ${c.gst_number}` : 'Vehicle',
+              route: 'customers',
+            });
           }
         }
         for (const s of sales) {
