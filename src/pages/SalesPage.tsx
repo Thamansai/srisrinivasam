@@ -6,7 +6,6 @@ import {
   Eye,
   Plus,
   Printer,
-  RotateCcw,
   ShoppingCart,
   Smartphone,
   Trash2,
@@ -28,7 +27,6 @@ import type {
   PaymentMethod,
   Product,
   Sale,
-  SaleItem,
   SalesReturn,
   Scheme,
   UnitType,
@@ -118,7 +116,6 @@ function extractProductBrand(product: Product): string {
     .replace(/(^|\s|-)([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
-type ReturnDeductMethod = 'AUTO' | 'CASH' | 'UPI' | 'DUE_ADJUSTMENT';
 
 function getSalePaymentSummary(sale: Sale) {
   const cash = Number(sale.paid_cash_paise ?? 0);
@@ -159,22 +156,11 @@ function formatRefundMethodLabel(method?: string): string {
   }
 }
 
-function suggestItemRefundPaise(item: SaleItem | undefined, qty: number, unit: UnitType): number {
-  if (!item || qty <= 0) return 0;
-  const bpc = Math.max(1, item.bottles_per_case ?? 24);
-  const retBottles = unit === 'CASE' ? qty * bpc : qty;
-  const remainingItemRev = Math.max(0, item.line_revenue_paise - Number(item.returned_amount_paise ?? 0));
-  if (item.paid_bottles <= 0 || remainingItemRev <= 0) return 0;
-  const perBottlePaise = item.line_revenue_paise / Math.max(1, item.paid_bottles);
-  return Math.min(remainingItemRev, Math.round(perBottlePaise * retBottles));
-}
-
 export function SalesPage({
   onToast,
 }: {
   onToast: (t: { type: 'success' | 'warning' | 'error'; message: string }) => void;
 }) {
-  const [tab, setTab] = useState<'sales' | 'returns'>('sales');
   const [sales, setSales] = useState<Sale[]>([]);
   const [returns, setReturns] = useState<SalesReturn[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -187,7 +173,6 @@ export function SalesPage({
   const [createOpen, setCreateOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [viewing, setViewing] = useState<Sale | null>(null);
-  const [returnOpen, setReturnOpen] = useState(false);
 
   // Create Sale state
   const [customerId, setCustomerId] = useState<string>('');
@@ -223,17 +208,6 @@ export function SalesPage({
   const [dueCollectDate, setDueCollectDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [savingDueCollect, setSavingDueCollect] = useState(false);
 
-  // Standalone Record Return Drawer state
-  const [retCustomerId, setRetCustomerId] = useState<string>('');
-  const [retSaleId, setRetSaleId] = useState<string>('');
-  const [retProductId, setRetProductId] = useState<string>('');
-  const [retQty, setRetQty] = useState('1');
-  const [retUnit, setRetUnit] = useState<UnitType>('CASE');
-  const [retCondition, setRetCondition] = useState<'RESALABLE' | 'DAMAGED'>('RESALABLE');
-  const [retRefund, setRetRefund] = useState('0');
-  const [retRefundMethod, setRetRefundMethod] = useState<ReturnDeductMethod>('AUTO');
-  const [retReason, setRetReason] = useState('');
-
   const loadData = async (refreshViewingSaleId?: string) => {
     setLoading(true);
     setLoadError(null);
@@ -252,8 +226,6 @@ export function SalesPage({
       setCustomers(cList);
       setSchemes(schData.schemes);
       setSettings(setRes.settings);
-      if (pList.length > 0 && !retProductId) setRetProductId(pList[0].id);
-      if (cList.length > 0 && !retCustomerId) setRetCustomerId(cList[0].id);
       if (refreshViewingSaleId) {
         const updatedSale = sList.find((s) => s.id === refreshViewingSaleId) ?? null;
         setViewing(updatedSale);
@@ -619,71 +591,6 @@ export function SalesPage({
       await loadData();
     } catch (err) {
       onToast({ type: 'error', message: err instanceof Error ? err.message : 'Failed to load vehicle stock' });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Standalone return drawer helpers
-  const eligibleInvoicesForReturn = useMemo(
-    () =>
-      sales.filter(
-        (s) => s.status !== 'CANCELLED' && (!retCustomerId || !s.customer_id || s.customer_id === retCustomerId)
-      ),
-    [sales, retCustomerId]
-  );
-
-  const selectedStandaloneSale = useMemo(
-    () => sales.find((s) => s.id === retSaleId) ?? null,
-    [sales, retSaleId]
-  );
-
-  const handleStandaloneSaleSelect = (saleId: string) => {
-    setRetSaleId(saleId);
-    const sale = sales.find((s) => s.id === saleId);
-    if (!sale) return;
-    if (sale.customer_id) setRetCustomerId(sale.customer_id);
-    const firstItem = (sale.items ?? []).find((it) => it.paid_bottles + it.free_bottles - Number(it.returned_bottles ?? 0) > 0) ?? sale.items?.[0];
-    if (firstItem) {
-      setRetProductId(firstItem.product_id);
-      const q = Math.max(1, parseInt(retQty, 10) || 1);
-      setRetRefund(paiseToRupeesInput(suggestItemRefundPaise(firstItem, q, retUnit)));
-    }
-  };
-
-  const handleCreateReturn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!retProductId) {
-      onToast({ type: 'error', message: 'Please select a product.' });
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await databaseService.createSalesReturn({
-        customer_id: retCustomerId || null,
-        sale_id: retSaleId || null,
-        product_id: retProductId,
-        quantity: Math.max(1, parseInt(retQty, 10) || 1),
-        unit: retUnit,
-        condition: retCondition,
-        refund_paise: rupeesToPaise(retRefund),
-        refund_method: retSaleId ? retRefundMethod : 'CASH',
-        reason: retReason.trim() || 'Customer return',
-      });
-      onToast({
-        type: 'success',
-        message: retSaleId
-          ? 'Return recorded, godown stock updated, and invoice totals adjusted.'
-          : retCondition === 'RESALABLE'
-            ? 'Resalable return recorded and added back to godown stock.'
-            : 'Damaged return logged (excluded from resalable godown stock).',
-      });
-      setReturnOpen(false);
-      setRetSaleId('');
-      setRetReason('');
-      await loadData();
-    } catch (err) {
-      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Return failed' });
     } finally {
       setSubmitting(false);
     }
@@ -1093,49 +1000,23 @@ export function SalesPage({
         title="Sales & Retailer Billing"
         description="Track Cash, UPI, or Unpaid credit invoices and process returns that restore godown stock and adjust paid amounts."
         actions={
-          <>
-            <button
-              type="button"
-              disabled={products.length === 0}
-              onClick={() => {
-                setRetSaleId('');
-                setReturnOpen(true);
-              }}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D9DEE7] bg-white px-3.5 text-sm font-medium text-[#3D4A63] hover:bg-[#F4F6F8] disabled:opacity-50 whitespace-nowrap"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>Record Return</span>
-            </button>
-            <button
-              type="button"
-              disabled={products.length === 0}
-              onClick={openNewSale}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50 whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Create Sale</span>
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={products.length === 0}
+            onClick={openNewSale}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white hover:bg-[#2563EB] disabled:opacity-50 whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Create Sale</span>
+          </button>
         }
         tabs={
           <div className="inline-flex items-center gap-1 rounded-lg border border-[#D9DEE7] bg-white p-1">
             <button
               type="button"
-              onClick={() => setTab('sales')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                tab === 'sales' ? 'bg-[#1D4ED8] text-white' : 'text-[#3D4A63] hover:bg-[#F4F6F8]'
-              }`}
+              className="rounded-md bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap"
             >
               Sales Invoices ({sales.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('returns')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                tab === 'returns' ? 'bg-[#1D4ED8] text-white' : 'text-[#3D4A63] hover:bg-[#F4F6F8]'
-              }`}
-            >
-              Sales Returns ({returns.length})
             </button>
           </div>
         }
@@ -1152,8 +1033,7 @@ export function SalesPage({
 
       {loading ? (
         <div className="h-64 animate-pulse rounded-xl border border-[#D9DEE7] bg-white" />
-      ) : tab === 'sales' ? (
-        sales.length === 0 ? (
+      ) : sales.length === 0 ? (
           <EmptyState
             icon={ShoppingCart}
             title="No sales recorded yet"
@@ -1359,62 +1239,7 @@ export function SalesPage({
               </table>
             </div>
           </div>
-        )
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-[#D9DEE7] bg-white">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#D9DEE7] bg-[#F4F6F8]/70 text-xs font-semibold text-[#667085]">
-                  <th className="px-4 py-3">Return #</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Invoice #</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Product</th>
-                  <th className="px-4 py-3 text-right">Quantity</th>
-                  <th className="px-4 py-3">Condition</th>
-                  <th className="px-4 py-3">Deducted From</th>
-                  <th className="px-4 py-3 text-right">Refund / Minus</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#D9DEE7]/70">
-                {returns.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="px-4 py-10 text-center text-sm text-[#667085]">
-                      No sales returns recorded.
-                    </td>
-                  </tr>
-                ) : (
-                  returns.map((r) => (
-                    <tr key={r.id} className="hover:bg-[#F4F6F8]/50">
-                      <td className="px-4 py-3 font-mono text-xs font-semibold">{r.return_no}</td>
-                      <td className="px-4 py-3 text-xs text-[#667085] whitespace-nowrap">{formatDateShort(r.return_date)}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#1D4ED8]">{r.invoice_no || '—'}</td>
-                      <td className="px-4 py-3">{r.customer_name}</td>
-                      <td className="px-4 py-3 font-medium">{r.product_name}</td>
-                      <td className="px-4 py-3 text-right font-mono text-xs whitespace-nowrap">
-                        {r.quantity} {r.unit}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusTag
-                          status={r.condition === 'RESALABLE' ? 'success' : 'warning'}
-                          label={r.condition === 'RESALABLE' ? 'Resalable (Restocked)' : 'Damaged'}
-                        />
-                      </td>
-                      <td className="px-4 py-3 text-xs text-[#3D4A63] whitespace-nowrap">
-                        {formatRefundMethodLabel(r.refund_method)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        {formatINR(r.refund_paise)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+        )}
 
       {/* Create Customer Sale Drawer */}
       <DetailDrawer
@@ -2672,141 +2497,6 @@ export function SalesPage({
             </div>
           );
         })()}
-      </DetailDrawer>
-
-      {/* Standalone Record Return Drawer (with optional Invoice link) */}
-      <DetailDrawer
-        open={returnOpen}
-        title="Record Sales Return"
-        subtitle="Resalable returns restore godown stock; linking an invoice also deducts the amount from Cash, UPI, or Due."
-        onClose={() => setReturnOpen(false)}
-        footer={
-          <>
-            <button type="button" onClick={() => setReturnOpen(false)} className="h-10 rounded-lg border border-[#D9DEE7] bg-white px-4 text-sm font-medium">
-              Cancel
-            </button>
-            <button type="submit" form="return-form" disabled={submitting} className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-sm font-medium text-white">
-              {submitting ? 'Saving…' : 'Record Return'}
-            </button>
-          </>
-        }
-      >
-        <form id="return-form" onSubmit={handleCreateReturn} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-[#3D4A63] mb-1">Customer</label>
-            <select
-              value={retCustomerId}
-              onChange={(e) => {
-                setRetCustomerId(e.target.value);
-                setRetSaleId('');
-              }}
-              className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
-            >
-              <option value="">Walk-in</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>{c.shop_name || c.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#3D4A63] mb-1">Link to Invoice (Optional — auto-adjusts bill)</label>
-            <select
-              value={retSaleId}
-              onChange={(e) => handleStandaloneSaleSelect(e.target.value)}
-              className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
-            >
-              <option value="">Standalone Return (No Invoice Linked)</option>
-              {eligibleInvoicesForReturn.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.invoice_no} · {s.customer_name_snapshot} · {formatINR(s.total_revenue_paise)} (
-                  {formatPaymentMethodLabel(getSalePaymentSummary(s).method)})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#3D4A63] mb-1">Product *</label>
-            <select
-              value={retProductId}
-              onChange={(e) => setRetProductId(e.target.value)}
-              className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Quantity *</label>
-              <input
-                type="number"
-                min={1}
-                value={retQty}
-                onChange={(e) => {
-                  setRetQty(e.target.value);
-                  if (selectedStandaloneSale) {
-                    const it = (selectedStandaloneSale.items ?? []).find((x) => x.product_id === retProductId);
-                    const q = Math.max(0, parseInt(e.target.value, 10) || 0);
-                    if (it && q > 0) setRetRefund(paiseToRupeesInput(suggestItemRefundPaise(it, q, retUnit)));
-                  }
-                }}
-                className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Unit *</label>
-              <select
-                value={retUnit}
-                onChange={(e) => {
-                  const u = e.target.value as UnitType;
-                  setRetUnit(u);
-                  if (selectedStandaloneSale) {
-                    const it = (selectedStandaloneSale.items ?? []).find((x) => x.product_id === retProductId);
-                    const q = Math.max(0, parseInt(retQty, 10) || 0);
-                    if (it && q > 0) setRetRefund(paiseToRupeesInput(suggestItemRefundPaise(it, q, u)));
-                  }
-                }}
-                className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
-              >
-                <option value="CASE">Case</option>
-                <option value="BOTTLE">Bottle</option>
-              </select>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Condition *</label>
-              <select value={retCondition} onChange={(e) => setRetCondition(e.target.value as 'RESALABLE' | 'DAMAGED')} className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm">
-                <option value="RESALABLE">Resalable (Restore Stock)</option>
-                <option value="DAMAGED">Damaged (Do Not Restock)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Refund / Minus Amount (₹)</label>
-              <input type="number" step="0.01" min={0} value={retRefund} onChange={(e) => setRetRefund(e.target.value)} className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm font-mono" />
-            </div>
-          </div>
-          {retSaleId && (
-            <div>
-              <label className="block text-xs font-medium text-[#3D4A63] mb-1">Subtract Refund From</label>
-              <select
-                value={retRefundMethod}
-                onChange={(e) => setRetRefundMethod(e.target.value as ReturnDeductMethod)}
-                className="h-11 w-full rounded-lg border border-[#D9DEE7] bg-white px-3 text-sm"
-              >
-                <option value="AUTO">Auto (Due first, then Cash / UPI paid)</option>
-                <option value="CASH">Minus from Cash Paid</option>
-                <option value="UPI">Minus from UPI Paid</option>
-                <option value="DUE_ADJUSTMENT">Minus from Unpaid / Due</option>
-              </select>
-            </div>
-          )}
-          <div>
-            <label className="block text-xs font-medium text-[#3D4A63] mb-1">Reason *</label>
-            <input required value={retReason} onChange={(e) => setRetReason(e.target.value)} placeholder="e.g. Unopened stock returned by retailer" className="h-11 w-full rounded-lg border border-[#D9DEE7] px-3 text-sm" />
-          </div>
-        </form>
       </DetailDrawer>
     </div>
   );
