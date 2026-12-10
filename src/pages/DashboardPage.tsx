@@ -284,9 +284,9 @@ export function DashboardPage({
               label="Customer Free Qty Issued"
               value={`${formatNumber(data.kpis.customerFreeBottles)} Bottles`}
               subtext="Zero paid revenue · Deducted from stock"
-              tooltip="Free bottles/cases issued to customers under promotional schemes."
+              tooltip="Free bottles issued to customers on confirmed invoices."
               onDrillDown={() => onNavigate('schemes')}
-              drillDownLabel="Scheme History"
+              drillDownLabel="Free Bottles Report"
             />
             <KpiCard
               label="Low-Stock Products"

@@ -51,7 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'stock', label: 'Godown Stock', icon: Boxes, section: 'core' },
   { id: 'purchases', label: 'Purchases', icon: Truck, section: 'core' },
   { id: 'sales', label: 'Sales', icon: ShoppingCart, section: 'core' },
-  { id: 'schemes', label: 'Schemes & Free', icon: Gift, section: 'core' },
+  { id: 'schemes', label: 'Free Bottles Report', icon: Gift, section: 'core' },
   { id: 'customers', label: 'Vehicles', icon: Truck, iconClassName: '-scale-x-100', section: 'core' },
   { id: 'due', label: 'Due', icon: Wallet, section: 'core' },
   { id: 'expenses', label: 'Income & Expenses', icon: Receipt, section: 'finance' },
